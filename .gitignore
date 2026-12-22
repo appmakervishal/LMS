@@ -1,0 +1,6 @@
+admin-app/signing/
+admin-app/build/
+admin-app/dist/
+tools/.creds.json
+node_modules/
+*.jks

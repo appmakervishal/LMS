@@ -1,0 +1,376 @@
+/* LMS Admin - module 1: state, boot, login, shell, home, people, more/settings */
+(function () {
+  'use strict';
+  var h = LMS.h, root = document.getElementById('app');
+  var ADM = window.ADM = { VIEWS: {}, S: { user: null, config: null, subjects: null, tab: { people: 'students', content: 'materials', records: 'attendance', cls: '' }, sel: LMS.store.json('adm_sel') || { cls: '', section: '' } } };
+  var S = ADM.S, VIEWS = ADM.VIEWS;
+
+  /* ---------- shared helpers ---------- */
+  ADM.isAdmin = function () { return S.user && S.user.role === 'admin'; };
+  ADM.classes = function () { return (S.config && S.config.classes) || []; };
+  ADM.sections = function () { return (S.config && S.config.sections) || []; };
+  ADM.opts = function (arr, blank) { var o = blank !== undefined ? [['', blank]] : []; arr.forEach(function (x) { o.push([x, x]); }); return o; };
+  ADM.clsOpts = function (blank) { return ADM.opts(ADM.classes(), blank); };
+  ADM.secOpts = function (blank) { return ADM.opts(ADM.sections(), blank); };
+  ADM.defCls = function () { return S.tab.cls || S.sel.cls || ADM.classes()[0] || ''; };
+  ADM.remember = function (cls, section) { if (cls !== undefined) S.sel.cls = cls; if (section !== undefined) S.sel.section = section; LMS.store.setJson('adm_sel', S.sel); };
+  ADM.loadSubjects = function (force) {
+    if (S.subjects && !force) return Promise.resolve(S.subjects);
+    return LMS.call('subjects.list', {}).then(function (l) { S.subjects = l; return l; });
+  };
+  ADM.subjectNames = function (cls) {
+    var seen = {}, out = [];
+    (S.subjects || []).forEach(function (s) { if ((!cls || s.cls === cls) && !seen[s.name]) { seen[s.name] = 1; out.push(s.name); } });
+    return out;
+  };
+  ADM.csvCell = function (v) { v = String(v == null ? '' : v); return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+  ADM.toCSV = function (rows) { return rows.map(function (r) { return r.map(ADM.csvCell).join(','); }).join('\n'); };
+  ADM.head = function (title, action, back) {
+    return h('div', { class: 'pagehead' }, back ? h('a', { class: 'icon-btn', href: back, 'aria-label': 'Back' }, LMS.icon('back', 24)) : null, h('h1', null, title), action || null);
+  };
+  ADM.addBtn = function (label, fn) { return h('button', { class: 'btn primary sm', onclick: fn }, LMS.icon('plus', 16), label); };
+  ADM.formSheet = function (o) {
+    var f = LMS.form(o.fields, o.values), m;
+    var btn = h('button', { class: 'btn primary' }, o.saveLabel || 'Save');
+    btn.addEventListener('click', function () {
+      var v = f.get(true); if (!v) return;
+      LMS.busy(btn, Promise.resolve(o.onSave(v, m))).then(function (r) { m.close(); if (o.done) o.done(r); }, LMS.fail);
+    });
+    m = LMS.sheet({ title: o.title, body: o.intro ? h('div', null, o.intro, f.el) : f.el, footer: [btn], wide: o.wide });
+    return { m: m, f: f };
+  };
+  ADM.actionSheet = function (title, info, actions) {
+    var m, body = h('div', null, info);
+    actions.forEach(function (a) {
+      if (!a) return;
+      body.appendChild(h('button', { class: 'btn block mt-s ' + (a.cls || ''), onclick: function () { m.close(); setTimeout(a.fn, 220); } }, a.icon ? LMS.icon(a.icon, 18) : null, a.label));
+    });
+    m = LMS.sheet({ title: title, body: body });
+    return m;
+  };
+  ADM.reload = function () { if (ADM.refresh) ADM.refresh(); };
+  ADM.credentials = function (title, list, skipped) {
+    var text = list.map(function (c) { return c.name + (c.cls ? ' (' + c.cls + (c.section || '') + ')' : '') + ' - username: ' + c.username + '  password: ' + c.password; }).join('\n');
+    var csv = ADM.toCSV([['Name', 'Class', 'Section', 'Roll', 'Username', 'Password']].concat(list.map(function (c) { return [c.name, c.cls || '', c.section || '', c.roll || '', c.username, c.password]; })));
+    var tbl = h('div', { class: 'tbl-wrap' }, h('table', { class: 'tbl cred-table' }, h('tr', null, h('th', null, 'Name'), h('th', null, 'Username'), h('th', null, 'Password')),
+      list.map(function (c) { return h('tr', null, h('td', { style: 'font-family:var(--sans)' }, c.name), h('td', null, c.username), h('td', null, c.password)); })));
+    var body = h('div', null, h('div', { class: 'notice' }, 'Passwords are shown only once. Copy or share them now - students must change them at first login.'), tbl,
+      skipped && skipped.length ? h('div', { class: 'notice bad mt' }, 'Skipped ' + skipped.length + ': ' + skipped.map(function (s) { return 'row ' + s.row + (s.name ? ' (' + s.name + ')' : '') + ' - ' + s.reason; }).join('; ')) : null);
+    LMS.sheet({ title: title, body: body, wide: true, modal: true, footer: [
+      h('button', { class: 'btn', onclick: function () { LMS.copy(text); } }, 'Copy'),
+      h('button', { class: 'btn', onclick: function () { LMS.saveFile('student-logins.csv', csv, 'text/csv'); } }, 'Save CSV'),
+      h('button', { class: 'btn primary', onclick: function () { LMS.share(text, title); } }, 'Share')] });
+  };
+
+  /* ---------- boot ---------- */
+  LMS.onAuthLost = function (e) { S.user = null; showLogin(e && e.message ? e.message : ''); };
+  window.__back = function () {
+    if (LMS.closeTopModal()) return true;
+    var r = (location.hash.replace(/^#\/?/, '') || 'home');
+    if (['timetable', 'subjects', 'settings', 'log', 'account'].indexOf(r) >= 0) { location.hash = '#/more'; return true; }
+    if (r !== 'home' && S.user) { location.hash = '#/home'; return true; }
+    return false;
+  };
+
+  function boot() {
+    if (!LMS.apiUrl()) return showServerSetup(false);
+    if (!LMS.token()) return showLogin();
+    LMS.call('me').then(function (d) {
+      if (d.user.role === 'student') { LMS.store.del('lms_token'); return showLogin('This app is for teachers and admins. Students: please use the student website.'); }
+      S.user = d.user; S.config = d.config; enter();
+    }).catch(function (e) {
+      if (e.code === 'auth') return;
+      LMS.clear(root);
+      root.appendChild(h('div', { class: 'login' }, LMS.errorBox(e, boot), LMS.isNative ? h('button', { class: 'btn block mt', onclick: function () { showServerSetup(true); } }, 'Change server address') : null));
+    });
+  }
+  function enter() { if (S.user.mustChange) return forceChange(); ADM.loadSubjects().then(function () {}, function () {}); buildShell(); route(); }
+
+  function brand(title, sub, icon) {
+    return h('div', { class: 'brand' }, h('div', { class: 'logo' }, LMS.icon(icon || 'book', 34)), h('h1', null, title), sub ? h('div', { class: 'sub' }, sub) : null);
+  }
+  function showServerSetup(cancelable) {
+    LMS.clear(root);
+    if (!LMS.isNative) {
+      root.appendChild(h('div', { class: 'login' }, brand('Connect the server', 'Not configured'), h('div', { class: 'card' }, h('p', null, 'Set API_URL in js/config.js to your Google Apps Script Web App URL.'))));
+      return;
+    }
+    var inp = h('input', { class: 'input', type: 'url', placeholder: 'https://script.google.com/macros/s/.../exec', value: LMS.store.get('apiUrl') || '', autocapitalize: 'none', autocomplete: 'off' });
+    var err = h('div', { class: 'err' });
+    var btn = h('button', { class: 'btn primary block' }, 'Test and save');
+    btn.addEventListener('click', function () {
+      var v = inp.value.trim(); err.textContent = '';
+      if (!/^https:\/\/script\.google(usercontent)?\.com\/.+/i.test(v)) { err.textContent = 'This does not look like a Google Apps Script Web App URL (it should start with https://script.google.com/macros/s/ and end with /exec).'; return; }
+      var old = LMS.store.get('apiUrl'); LMS.store.set('apiUrl', v);
+      LMS.busy(btn, LMS.call('config')).then(function (c) { S.config = c; LMS.toast('Connected to ' + c.schoolName, 'ok'); boot(); },
+        function (e) { LMS.store.set('apiUrl', old || ''); err.textContent = 'Could not connect: ' + e.message + ' (check the URL and that the deployment access is "Anyone").'; });
+    });
+    root.appendChild(h('div', { class: 'login' }, brand('Connect to your school', 'Paste the Web App URL from Google Apps Script', 'link'),
+      h('div', { class: 'card' }, h('div', { class: 'field' }, h('label', null, 'Web App URL'), inp), err, btn, cancelable ? h('button', { class: 'btn ghost block mt-s', onclick: boot }, 'Cancel') : null)));
+  }
+  function showLogin(msg) {
+    LMS.clear(root);
+    var cfg = S.config || LMS.store.json('adm_config') || {};
+    var err = h('div', { class: 'err' }, msg || '');
+    var u = h('input', { class: 'input', autocomplete: 'username', autocapitalize: 'none', autocorrect: 'off', spellcheck: 'false', placeholder: 'Username', value: LMS.store.get('adm_lastuser') || '' });
+    var p = h('input', { class: 'input', type: 'password', autocomplete: 'current-password', placeholder: 'Password' });
+    var tog = h('button', { type: 'button', onclick: function () { var s = p.type === 'password'; p.type = s ? 'text' : 'password'; tog.textContent = s ? 'Hide' : 'Show'; } }, 'Show');
+    var btn = h('button', { class: 'btn primary block', type: 'submit' }, 'Sign in');
+    var form = h('form', { onsubmit: function (e) {
+      e.preventDefault(); err.textContent = '';
+      if (!u.value.trim() || !p.value) { err.textContent = 'Enter username and password'; return; }
+      LMS.busy(btn, LMS.call('login', { username: u.value.trim(), password: p.value })).then(function (d) {
+        if (d.user.role === 'student') { err.textContent = 'Students: please use the student website, not this app.'; return; }
+        LMS.store.set('lms_token', d.token); LMS.store.set('adm_lastuser', u.value.trim().toLowerCase());
+        S.user = d.user; S.config = d.config; LMS.store.setJson('adm_config', d.config); enter();
+      }, function (er) { err.textContent = er.message; });
+    } }, h('div', { class: 'field' }, h('label', null, 'Username'), u), h('div', { class: 'field' }, h('label', null, 'Password'), h('div', { class: 'pw-wrap' }, p, tog)), err, btn);
+    root.appendChild(h('div', { class: 'login' }, brand('LMS Admin', cfg.schoolName || LMS.cfg.SCHOOL_NAME || 'Teachers and administrators'), h('div', { class: 'card' }, form),
+      LMS.isNative ? h('div', { class: 'center mt' }, h('button', { class: 'link-btn', onclick: function () { showServerSetup(true); } }, 'Change server address')) : null));
+  }
+  function forceChange() {
+    LMS.clear(root);
+    var f = LMS.form([{ k: 'old', label: 'Current password', type: 'password', req: true }, { k: 'n1', label: 'New password (at least 8 characters)', type: 'password', req: true }, { k: 'n2', label: 'New password again', type: 'password', req: true }]);
+    var btn = h('button', { class: 'btn primary block' }, 'Save and continue');
+    btn.addEventListener('click', function () {
+      var v = f.get(true); if (!v) return; if (v.n1 !== v.n2) return LMS.toast('The new passwords do not match', 'bad');
+      LMS.busy(btn, LMS.call('changePassword', { oldPassword: v.old, newPassword: v.n1 })).then(function (r) { LMS.store.set('lms_token', r.token); S.user = r.user; LMS.toast('Password updated', 'ok'); enter(); }, LMS.fail);
+    });
+    root.appendChild(h('div', { class: 'login' }, brand('Set your own password', 'Hello ' + S.user.name + '. Please replace the temporary password.', 'key'), h('div', { class: 'card' }, f.el, btn),
+      h('div', { class: 'center mt' }, h('button', { class: 'link-btn', onclick: logout }, 'Sign out'))));
+  }
+  function logout() { LMS.store.del('lms_token'); S.user = null; S.subjects = null; location.hash = ''; showLogin(); }
+  ADM.logout = logout;
+
+  /* ---------- shell & router ---------- */
+  var mainEl, tabbar, titleEl;
+  var TABS = [['home', 'Home', 'home'], ['people', 'People', 'users'], ['content', 'Content', 'book'], ['records', 'Records', 'clipboard'], ['more', 'More', 'more']];
+  function buildShell() {
+    LMS.clear(root);
+    titleEl = h('div', { class: 'title' });
+    mainEl = h('main', { class: 'page wide', id: 'main' });
+    tabbar = h('nav', { class: 'tabbar' }, TABS.map(function (t) { return h('a', { class: 'tab', href: '#/' + t[0], 'data-r': t[0] }, LMS.icon(t[2], 23), t[1]); }));
+    root.appendChild(h('header', { class: 'appbar' }, titleEl)); root.appendChild(mainEl); root.appendChild(tabbar);
+  }
+  window.addEventListener('hashchange', function () { if (S.user && !S.user.mustChange && mainEl) route(); });
+  function route() {
+    var name = location.hash.replace(/^#\/?/, '').split('?')[0] || 'home';
+    if (!VIEWS[name]) name = 'home';
+    var tabName = ['timetable', 'subjects', 'settings', 'log', 'account'].indexOf(name) >= 0 ? 'more' : name;
+    [].forEach.call(tabbar.querySelectorAll('.tab'), function (a) { a.classList.toggle('on', a.getAttribute('data-r') === tabName); });
+    LMS.clear(mainEl); window.scrollTo(0, 0);
+    LMS.clear(titleEl); titleEl.appendChild(document.createTextNode((S.config && S.config.schoolName) || 'LMS Admin'));
+    titleEl.appendChild(h('span', { class: 'sub' }, (S.user.role === 'admin' ? 'Admin' : 'Teacher') + ' - ' + S.user.name));
+    ADM.refresh = route;
+    VIEWS[name](mainEl);
+  }
+  ADM.route = route;
+
+  /* ---------- HOME ---------- */
+  VIEWS.home = function (box) {
+    var first = S.user.name.split(' ')[0];
+    box.appendChild(h('div', { class: 'hero' }, h('h1', null, 'Welcome, ' + first), h('p', null, new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }))));
+    var holder = h('div'); box.appendChild(holder); holder.appendChild(LMS.spinner());
+    LMS.call('stats').then(function (d) {
+      LMS.clear(holder);
+      var stats = h('div', { class: 'stats mt' },
+        h('div', { class: 'stat' }, h('div', { class: 'n' }, d.students), h('div', { class: 'l' }, 'Students')),
+        d.pendingGrading ? h('div', { class: 'stat hl', onclick: function () { go('content'); S.tab.content = 'assignments'; } }, h('div', { class: 'n' }, d.pendingGrading), h('div', { class: 'l' }, 'To grade')) : h('div', { class: 'stat' }, h('div', { class: 'n' }, 0), h('div', { class: 'l' }, 'To grade')),
+        h('div', { class: 'stat' }, h('div', { class: 'n' }, d.openQuizzes), h('div', { class: 'l' }, 'Quizzes open')),
+        ADM.isAdmin() ? h('div', { class: 'stat' }, h('div', { class: 'n' }, d.teachers), h('div', { class: 'l' }, 'Teachers')) : h('div', { class: 'stat' }, h('div', { class: 'n' }, d.activeAssignments), h('div', { class: 'l' }, 'Active homework')));
+      holder.appendChild(stats);
+      var cls = Object.keys(d.byClass).sort(function (a, b) { return parseInt(a, 10) - parseInt(b, 10) || (a < b ? -1 : 1); });
+      if (cls.length) holder.appendChild(h('div', { class: 'card mt' }, h('div', { class: 'muted small bold' }, 'Students by class'), h('div', { class: 'pill-row mt-s' }, cls.map(function (k) { return LMS.badge('Class ' + k + ': ' + d.byClass[k]); }))));
+      var at = d.attendanceToday;
+      holder.appendChild(h('div', { class: 'card mt row between' }, h('div', null, h('div', { class: 'bold' }, 'Today\'s attendance'), h('div', { class: 'small muted' }, at.marked ? at.present + ' present of ' + at.marked + ' marked' : 'Not marked yet')),
+        h('button', { class: 'btn sm primary', onclick: function () { S.tab.records = 'attendance'; go('records'); } }, 'Mark')));
+      holder.appendChild(h('div', { class: 'section-title' }, h('h2', null, 'Quick actions')));
+      var q = h('div', { class: 'quick' });
+      [['New notice', 'bell', function () { ADM.openNotice && ADM.openNotice(); }], ['New homework', 'task', function () { ADM.openAssignment && ADM.openAssignment(); }], ['Add lesson', 'book', function () { ADM.openMaterial && ADM.openMaterial(); }], ['New quiz', 'quiz', function () { ADM.openQuiz && ADM.openQuiz(); }],
+        ['Enter marks', 'chart', function () { S.tab.records = 'marks'; go('records'); }], ADM.isAdmin() ? ['Add students', 'users', function () { bulkStudents(); }] : ['Timetable', 'clock', function () { go('timetable'); }]].forEach(function (a) {
+        q.appendChild(h('button', { onclick: a[2] }, h('span', { class: 'ic' }, LMS.icon(a[1], 20)), a[0]));
+      });
+      holder.appendChild(q);
+      holder.appendChild(h('div', { class: 'section-title' }, h('h2', null, 'Recent submissions')));
+      if (!d.recent.length) holder.appendChild(h('div', { class: 'card flat muted center' }, 'No submissions yet'));
+      d.recent.forEach(function (r) {
+        holder.appendChild(h('div', { class: 'item', onclick: function () { ADM.openSubmissions && ADM.openSubmissions(r.assignmentId); } }, h('div', { class: 'ic ' + (r.graded ? 'ok' : '') }, LMS.icon(r.graded ? 'check' : 'task')),
+          h('div', { class: 'body' }, h('div', { class: 't' }, r.student + (r.cls ? ' (' + r.cls + ')' : '')), h('div', { class: 's' }, r.assignment)), h('div', { class: 'end small muted' }, LMS.ago(r.at))));
+      });
+    }, function (e) { LMS.clear(holder); holder.appendChild(LMS.errorBox(e, route)); });
+  };
+  function go(r) { location.hash = '#/' + r; }
+  ADM.go = go;
+
+  /* ---------- PEOPLE ---------- */
+  VIEWS.people = function (box) {
+    var mode = ADM.isAdmin() ? S.tab.people : 'students';
+    var add = ADM.isAdmin() ? h('button', { class: 'btn primary sm', onclick: addMenu }, LMS.icon('plus', 16), 'Add') : null;
+    box.appendChild(ADM.head('People', add));
+    if (ADM.isAdmin()) {
+      var seg = h('div', { class: 'seg' }); [['students', 'Students'], ['staff', 'Teachers & admins']].forEach(function (s) { seg.appendChild(h('button', { class: mode === s[0] ? 'on' : '', onclick: function () { S.tab.people = s[0]; route(); } }, s[1])); });
+      box.appendChild(seg);
+    }
+    var st = { cls: mode === 'students' ? S.sel.cls : '', section: mode === 'students' ? S.sel.section : '', q: '' };
+    var list = h('div');
+    function load() {
+      LMS.clear(list).appendChild(LMS.spinner());
+      var p = mode === 'students' ? { role: 'student', cls: st.cls, section: st.section, q: st.q } : { role: '', q: st.q };
+      LMS.call('users.list', p).then(function (rows) {
+        if (mode === 'staff') rows = rows.filter(function (u) { return u.role !== 'student'; });
+        LMS.clear(list);
+        if (!rows.length) return list.appendChild(LMS.empty('No one found', mode === 'students' ? 'Try another class or add students.' : '', 'users'));
+        list.appendChild(h('div', { class: 'muted small', style: 'margin:0 2px 8px' }, rows.length + (mode === 'students' ? ' students' : ' people')));
+        rows.forEach(function (u) {
+          list.appendChild(h('div', { class: 'item', onclick: function () { openPerson(u); } }, LMS.avatar(u.name), h('div', { class: 'body', style: 'margin-left:12px' }, h('div', { class: 't' }, u.name),
+            h('div', { class: 's' }, u.role === 'student' ? ['Class ' + u.cls + u.section, u.roll ? 'Roll ' + u.roll : '', u.username].filter(Boolean).join(' - ') : u.role + ' - ' + u.username)),
+            h('div', { class: 'end' }, u.active ? (u.lastLogin ? null : LMS.badge('Not logged in', 'warn')) : LMS.badge('Disabled', 'bad'))));
+        });
+      }, function (e) { LMS.clear(list).appendChild(LMS.errorBox(e, load)); });
+    }
+    var filters = h('div', { class: 'filters' });
+    if (mode === 'students') {
+      var cs = h('select', { class: 'input', onchange: function () { st.cls = cs.value; ADM.remember(st.cls); load(); } }, ADM.clsOpts('All classes').map(function (o) { return h('option', { value: o[0], selected: o[0] === st.cls }, o[0] ? 'Class ' + o[1] : o[1]); }));
+      var ss = h('select', { class: 'input', onchange: function () { st.section = ss.value; ADM.remember(undefined, st.section); load(); } }, ADM.secOpts('All sections').map(function (o) { return h('option', { value: o[0], selected: o[0] === st.section }, o[0] ? 'Section ' + o[1] : o[1]); }));
+      filters.appendChild(cs); filters.appendChild(ss);
+    }
+    box.appendChild(filters);
+    box.appendChild(h('div', { class: 'search' }, LMS.icon('search', 20), h('input', { class: 'input', placeholder: 'Search name, roll or username', oninput: LMS.debounce(function (e) { st.q = e.target.value.trim(); load(); }, 300) })));
+    box.appendChild(list); load();
+  };
+
+  function addMenu() {
+    ADM.actionSheet('Add people', null, [
+      { label: 'Add one student', icon: 'user', fn: function () { editUser(null, 'student'); } },
+      { label: 'Add many students (paste list)', icon: 'users', fn: bulkStudents },
+      { label: 'Add a teacher / admin', icon: 'key', fn: function () { editUser(null, 'staff'); } }]);
+  }
+  function editUser(u, kind) {
+    var student = u ? u.role === 'student' : kind === 'student';
+    var fields = [{ k: 'name', label: 'Full name', req: true, max: 80, caps: 'words' }];
+    if (!u && !student) fields.push({ k: 'role', label: 'Role', type: 'select', options: [['teacher', 'Teacher'], ['admin', 'Admin (full access)']], def: 'teacher' });
+    if (student) fields.push({ k: 'cls', label: 'Class', type: 'select', options: ADM.clsOpts(''), req: true, def: ADM.defCls() }, { k: 'section', label: 'Section', type: 'select', options: ADM.secOpts(''), def: S.sel.section }, { k: 'roll', label: 'Roll number', max: 10 });
+    fields.push({ k: 'phone', label: 'Phone (optional)', max: 20, type: 'text' });
+    if (!u) fields.push({ k: 'username', label: student ? 'Username (leave blank to auto-create)' : 'Username', req: !student, hint: student ? 'Auto username = class + section + roll, e.g. 10a05' : 'Letters and digits, at least 3 characters', caps: 'none', max: 40 },
+      { k: 'password', label: 'Password (leave blank to auto-create)', type: 'text', max: 40 });
+    ADM.formSheet({ title: u ? 'Edit ' + u.name : (student ? 'Add student' : 'Add teacher / admin'), fields: fields, values: u || {}, saveLabel: u ? 'Save' : 'Create',
+      onSave: function (v) {
+        var user = u ? { id: u.id, name: v.name, phone: v.phone } : { role: student ? 'student' : v.role, name: v.name, phone: v.phone, username: v.username, password: v.password };
+        if (student) { user.cls = v.cls; user.section = v.section; user.roll = v.roll; }
+        return LMS.call('users.save', { user: user });
+      },
+      done: function (r) { if (r.password) ADM.credentials('Login created', [{ name: r.user.name, cls: r.user.cls, section: r.user.section, roll: r.user.roll, username: r.user.username, password: r.password }]); else LMS.toast('Saved', 'ok'); route(); } });
+  }
+  function bulkStudents() {
+    var intro = h('div', { class: 'notice info' }, 'Paste one student per line:  Name, Class, Section, Roll.  You can copy rows straight from Excel / Google Sheets. Blank class or section uses the defaults below.');
+    var f = ADM.formSheet({ title: 'Add many students', wide: true, saveLabel: 'Create logins', intro: intro,
+      fields: [{ k: 'cls', label: 'Default class', type: 'select', options: ADM.clsOpts(''), def: ADM.defCls() }, { k: 'section', label: 'Default section', type: 'select', options: ADM.secOpts(''), def: S.sel.section },
+        { k: 'text', label: 'Students', type: 'textarea', rows: 9, req: true, placeholder: 'Arun Kumar, 10, A, 1\nBala Murugan, 10, A, 2\nChitra Devi, 10, A, 3' }],
+      onSave: function (v) {
+        var rows = [];
+        v.text.split(/\r?\n/).forEach(function (line, i) {
+          if (!line.trim()) return;
+          var c = line.indexOf('\t') >= 0 ? line.split('\t') : line.split(',');
+          c = c.map(function (x) { return x.trim(); });
+          if (i === 0 && /^name$/i.test(c[0])) return;
+          rows.push({ name: c[0], cls: c[1] || v.cls, section: c[2] || v.section, roll: c[3] || '', phone: c[4] || '' });
+        });
+        if (!rows.length) throw LMS.mkErr('Nothing to add');
+        var all = { created: [], skipped: [] }, chain = Promise.resolve();
+        for (var i = 0; i < rows.length; i += 25) (function (off) {      // batches keep each server call fast
+          chain = chain.then(function () {
+            return LMS.call('users.bulk', { rows: rows.slice(off, off + 25) }).then(function (r) {
+              all.created = all.created.concat(r.created);
+              r.skipped.forEach(function (s) { s.row += off; all.skipped.push(s); });
+            });
+          });
+        })(i);
+        return chain.then(function () { return all; });
+      },
+      done: function (r) { ADM.credentials(r.created.length + ' logins created', r.created, r.skipped); if (!r.created.length) LMS.toast('No students were created', 'bad'); route(); } });
+  }
+  ADM.bulkStudents = bulkStudents;
+
+  function openPerson(u) {
+    var info = h('div', null, h('div', { class: 'row mb' }, LMS.avatar(u.name), h('div', { class: 'grow', style: 'margin-left:12px' }, h('h3', null, u.name), h('div', { class: 'small muted' }, u.role === 'student' ? 'Class ' + u.cls + u.section + (u.roll ? ' - Roll ' + u.roll : '') : u.role))),
+      h('div', { class: 'card flat' }, h('div', { class: 'kv' }, h('span', null, 'Username'), h('b', null, u.username)), u.phone ? h('div', { class: 'kv' }, h('span', null, 'Phone'), h('b', null, u.phone)) : null,
+        h('div', { class: 'kv' }, h('span', null, 'Last login'), h('b', null, u.lastLogin ? LMS.fmtDT(u.lastLogin) : 'Never')), h('div', { class: 'kv' }, h('span', null, 'Status'), h('b', null, u.active ? 'Active' : 'Disabled'))));
+    var prof = h('div'); info.appendChild(prof);
+    if (u.role === 'student') {
+      prof.appendChild(LMS.spinner());
+      LMS.call('users.profile', { id: u.id }).then(function (p) {
+        LMS.clear(prof);
+        prof.appendChild(h('div', { class: 'tcount mt' },
+          h('div', { class: 'stat' }, h('div', { class: 'n' }, p.attendance.pct === null ? '-' : Math.round(p.attendance.pct) + '%'), h('div', { class: 'l' }, 'Attendance')),
+          h('div', { class: 'stat' }, h('div', { class: 'n' }, p.assignments.submitted + '/' + p.assignments.total), h('div', { class: 'l' }, 'Homework')),
+          h('div', { class: 'stat' }, h('div', { class: 'n' }, p.marksPct === null ? '-' : Math.round(p.marksPct) + '%'), h('div', { class: 'l' }, 'Marks'))));
+        if (p.quizzes.length) prof.appendChild(h('div', { class: 'card flat' }, h('div', { class: 'muted small bold' }, 'Quizzes taken'), p.quizzes.map(function (q) { return h('div', { class: 'kv' }, h('span', null, q.title), h('b', null, q.score + ' / ' + q.total)); })));
+      }, function () { LMS.clear(prof); });
+    }
+    var acts = ADM.isAdmin() ? [
+      { label: 'Edit details', icon: 'edit', fn: function () { editUser(u); } },
+      { label: 'Reset password', icon: 'key', fn: function () { LMS.confirm('Create a new password for ' + u.name + '? The old one will stop working.', 'Reset').then(function (ok) { if (ok) LMS.call('users.reset', { id: u.id }).then(function (r) { ADM.credentials('New password', [{ name: u.name, username: r.username, password: r.password }]); }, LMS.fail); }); } },
+      { label: u.active ? 'Disable account' : 'Enable account', icon: u.active ? 'x' : 'check', fn: function () { LMS.call('users.save', { user: { id: u.id, active: !u.active } }).then(function () { LMS.toast(u.active ? 'Account disabled' : 'Account enabled', 'ok'); route(); }, LMS.fail); } },
+      { label: 'Delete permanently', icon: 'trash', cls: 'danger', fn: function () { LMS.confirm('Delete ' + u.name + ' for good? Consider disabling instead - disabled students keep their history.', 'Delete', true).then(function (ok) { if (ok) LMS.call('users.delete', { id: u.id }).then(function () { LMS.toast('Deleted', 'ok'); route(); }, LMS.fail); }); } }] : [];
+    var m = LMS.sheet({ title: 'Profile', body: h('div', null, info), wide: true });
+    acts.forEach(function (a) { m.body.appendChild(h('button', { class: 'btn block mt-s ' + (a.cls || ''), onclick: function () { m.close(); setTimeout(a.fn, 220); } }, LMS.icon(a.icon, 18), a.label)); });
+  }
+
+  /* ---------- MORE + settings pages ---------- */
+  VIEWS.more = function (box) {
+    box.appendChild(h('div', { class: 'card row' }, LMS.avatar(S.user.name), h('div', { class: 'grow', style: 'margin-left:12px' }, h('h3', null, S.user.name), h('div', { class: 'small muted' }, (S.user.role === 'admin' ? 'Administrator' : 'Teacher') + ' - ' + S.user.username))));
+    box.appendChild(h('div', { style: 'height:14px' }));
+    var items = [['timetable', 'Timetable', 'clock', 'Weekly periods for each class'], ADM.isAdmin() ? ['subjects', 'Subjects', 'book', 'Subjects offered in each class'] : null,
+      ADM.isAdmin() ? ['settings', 'School settings', 'gear', 'Name, classes, sections, login message'] : null, ADM.isAdmin() ? ['log', 'Activity log', 'clipboard', 'Who changed what'] : null, ['account', 'My account', 'user', 'Password, server, sign out']];
+    items.forEach(function (r) {
+      if (!r) return;
+      box.appendChild(h('a', { class: 'item', href: '#/' + r[0], style: 'text-decoration:none;color:inherit' }, h('div', { class: 'ic' }, LMS.icon(r[2])), h('div', { class: 'body' }, h('div', { class: 't' }, r[1]), h('div', { class: 's' }, r[3]))));
+    });
+  };
+
+  VIEWS.settings = function (box) {
+    box.appendChild(ADM.head('School settings', null, '#/more'));
+    var holder = h('div', null, LMS.spinner()); box.appendChild(holder);
+    LMS.call('settings.get').then(function (s) {
+      LMS.clear(holder);
+      var f = LMS.form([{ k: 'schoolName', label: 'School name', req: true }, { k: 'academicYear', label: 'Academic year' },
+        { k: 'classes', label: 'Classes', hint: 'Comma separated, e.g. 6,7,8,9,10', req: true }, { k: 'sections', label: 'Sections', hint: 'Comma separated, e.g. A,B,C,D' },
+        { k: 'loginHelp', label: 'Message on the login page', type: 'textarea', rows: 2, hint: 'Shown to students under the sign-in box' }], s);
+      var btn = h('button', { class: 'btn primary block' }, 'Save settings');
+      btn.addEventListener('click', function () {
+        var v = f.get(true); if (!v) return;
+        LMS.busy(btn, LMS.call('settings.save', { settings: v })).then(function () { return LMS.call('config'); }).then(function (c) { S.config = c; LMS.toast('Settings saved', 'ok'); }, LMS.fail);
+      });
+      holder.appendChild(h('div', { class: 'card' }, f.el, btn));
+      holder.appendChild(h('div', { class: 'notice info mt' }, 'Tip: the student website address and the Google Sheet are not changed here. Your data lives in the "VVM LMS Data" Google Sheet in the Drive of the account that deployed the script.'));
+    }, function (e) { LMS.clear(holder).appendChild(LMS.errorBox(e, route)); });
+  };
+
+  VIEWS.log = function (box) {
+    box.appendChild(ADM.head('Activity log', null, '#/more'));
+    var holder = h('div', null, LMS.spinner()); box.appendChild(holder);
+    LMS.call('log.list').then(function (rows) {
+      LMS.clear(holder);
+      if (!rows.length) return holder.appendChild(LMS.empty('Nothing yet', '', 'clipboard'));
+      rows.forEach(function (r) { holder.appendChild(h('div', { class: 'item', style: 'cursor:default' }, h('div', { class: 'body' }, h('div', { class: 't' }, r.action + (r.detail ? ' - ' + r.detail : '')), h('div', { class: 's' }, r.user + ' - ' + LMS.fmtDT(r.ts))))); });
+    }, function (e) { LMS.clear(holder).appendChild(LMS.errorBox(e, route)); });
+  };
+
+  VIEWS.account = function (box) {
+    box.appendChild(ADM.head('My account', null, '#/more'));
+    box.appendChild(h('div', { class: 'card' }, h('div', { class: 'kv' }, h('span', null, 'Name'), h('b', null, S.user.name)), h('div', { class: 'kv' }, h('span', null, 'Username'), h('b', null, S.user.username)), h('div', { class: 'kv' }, h('span', null, 'Role'), h('b', null, S.user.role))));
+    var f = LMS.form([{ k: 'old', label: 'Current password', type: 'password', req: true }, { k: 'n1', label: 'New password (min 8 characters)', type: 'password', req: true }, { k: 'n2', label: 'New password again', type: 'password', req: true }]);
+    var btn = h('button', { class: 'btn primary block' }, 'Change password');
+    btn.addEventListener('click', function () {
+      var v = f.get(true); if (!v) return; if (v.n1 !== v.n2) return LMS.toast('The new passwords do not match', 'bad');
+      LMS.busy(btn, LMS.call('changePassword', { oldPassword: v.old, newPassword: v.n1 })).then(function (r) { LMS.store.set('lms_token', r.token); ['old', 'n1', 'n2'].forEach(function (k) { f.set(k, ''); }); LMS.toast('Password changed', 'ok'); }, LMS.fail);
+    });
+    box.appendChild(h('div', { class: 'section-title' }, h('h2', null, 'Change password'))); box.appendChild(h('div', { class: 'card' }, f.el, btn));
+    if (LMS.isNative) box.appendChild(h('button', { class: 'btn block mt', onclick: function () { showServerSetup(true); } }, LMS.icon('link', 18), 'Change server address'));
+    box.appendChild(h('button', { class: 'btn block mt', onclick: function () { LMS.confirm('Sign out of the admin app?', 'Sign out').then(function (ok) { if (ok) logout(); }); } }, LMS.icon('logout', 18), 'Sign out'));
+    box.appendChild(h('p', { class: 'muted small center mt' }, 'LMS Admin v1.0.0'));
+  };
+
+  ADM.boot = boot;
+  window.addEventListener('load', function () { setTimeout(boot, 0); });
+})();

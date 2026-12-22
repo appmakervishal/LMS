@@ -1,0 +1,84 @@
+/* Dev/test server: seeded mock GAS API (:8787) + student site (:8788) + admin UI in browser mode (:8789)
+   node dev-server.js  -> writes creds to tools/.creds.json */
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const { create } = require('./gas-mock');
+
+const root = path.join(__dirname, '..');
+const m = create();
+m.run('setup');
+const setupPw = m.logs.join('\n').match(/password: (\S+)/)[1];
+const call = (a, tok, p) => { const r = m.call(Object.assign({ action: a, token: tok }, p || {})); if (!r.ok) throw new Error(a + ': ' + r.error); return r.data; };
+
+// ---- seed ----
+let adm = m.call({ action: 'login', username: 'admin', password: setupPw }).data;
+adm.token = call('changePassword', adm.token, { oldPassword: setupPw, newPassword: 'Admin@12345' }).token;
+const A = adm.token;
+const names = ['Arun Kumar', 'Bala Murugan', 'Chitra Devi', 'Divya Bharathi', 'Elango R', 'Fathima Banu', 'Gokul Raj', 'Harini S', 'Imran Khan', 'Janani M'];
+const stu = call('users.bulk', A, { rows: names.map((n, i) => ({ name: n, cls: '10', section: 'A', roll: String(i + 1) })).concat([{ name: 'Kavin P', cls: '9', section: 'B', roll: '1' }]) });
+const teacher = call('users.save', A, { user: { role: 'teacher', name: 'Mrs. Revathi', username: 'revathi', password: 'teacher123' } });
+['Maths', 'Science', 'English', 'Social Science', 'Tamil'].forEach(n => call('subjects.save', A, { item: { cls: '10', name: n } }));
+const T = m.call({ action: 'login', username: 'revathi', password: 'teacher123' }).data.token;
+call('materials.save', T, { item: { cls: '10', subject: 'Maths', title: 'Real Numbers - Euclid division lemma', kind: 'note', body: 'Euclid\'s division lemma: a = bq + r, 0 <= r < b.\nVideo: https://www.youtube.com/watch?v=abc123' } });
+call('materials.save', T, { item: { cls: '10', subject: 'Science', title: 'Chemical Reactions - worksheet', kind: 'pdf', url: 'https://drive.google.com/file/d/example/view' } });
+call('materials.save', T, { item: { cls: '10', subject: 'English', title: 'A Letter to God - summary video', kind: 'video', url: 'https://youtu.be/example' } });
+const soon = new Date(Date.now() + 20 * 3600e3), past = new Date(Date.now() - 30 * 3600e3);
+const f = (d) => { const p = n => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`; };
+const a1 = call('assignments.save', T, { item: { cls: '10', subject: 'Maths', title: 'Exercise 1.1 - problems 1 to 5', body: 'Solve in your notebook and upload a photo.', due: f(soon), maxMarks: 10 } });
+const a2 = call('assignments.save', T, { item: { cls: '10', subject: 'Science', title: 'Balance the equations', body: 'Worksheet attached.', due: f(past), maxMarks: 20 } });
+call('assignments.save', T, { item: { cls: '10', subject: 'English', title: 'Write a diary entry', due: f(new Date(Date.now() + 5 * 86400e3)), maxMarks: 15 } });
+const Q = [
+  { t: 'mcq', q: 'What is the HCF of 12 and 18?', o: ['2', '3', '6', '9'], a: 2, e: 'The largest number dividing both is 6.' },
+  { t: 'mcq', q: 'Which of these is an irrational number?', o: ['0.5', 'sqrt(2)', '22/7', '3'], a: 1 },
+  { t: 'mcq', q: 'sqrt(49) equals', o: ['6', '7', '8', '9'], a: 1 },
+  { t: 'short', q: 'Write the next prime after 7', a: '11' },
+  { t: 'mcq', q: 'Every composite number can be expressed as a product of', o: ['Primes', 'Evens', 'Odds', 'Squares'], a: 0 }];
+call('quizzes.save', T, { item: { cls: '10', subject: 'Maths', title: 'Real Numbers - Quick Check', minutes: 10, questions: Q, maxAttempts: 2, showAnswers: true, shuffle: true, published: true } });
+call('quizzes.save', T, { item: { cls: '10', subject: 'Science', title: 'Old quiz (closed)', openTill: '2020-01-01T00:00', questions: Q, published: true } });
+call('announcements.save', T, { item: { cls: 'ALL', title: 'Half-yearly exam timetable released', body: 'Exams begin on 5 January. Details: https://example.com/timetable', pinned: true } });
+call('announcements.save', T, { item: { cls: '10', title: 'Maths extra class', body: 'Saturday 9 AM in Room 10A.' } });
+const dayN = new Date().toLocaleDateString('en-US', { weekday: 'short' });
+['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].forEach((d, di) => ['Maths', 'Science', 'English', 'Tamil'].forEach((s, i) => { call('timetable.save', A, { item: { cls: '10', section: 'A', day: d, period: i + 1, start: String(9 + i).padStart(2, '0') + ':00', end: String(9 + i).padStart(2, '0') + ':45', subject: s, teacher: 'Mrs. Revathi' } }); }));
+const g = call('attendance.get', T, { date: '2026-12-01', cls: '10', section: 'A' });
+for (let d = 1; d <= 18; d++) {
+  const date = '2026-12-' + String(d).padStart(2, '0');
+  call('attendance.save', T, { date, records: g.students.map((s, i) => ({ studentId: s.id, status: (i === 0 && d % 5 === 0) ? 'A' : (i === 0 && d % 7 === 0) ? 'L' : 'P' })) });
+}
+const sh = call('marks.sheet', T, { cls: '10', section: 'A', exam: 'Unit Test 1', subject: 'Maths' });
+['Maths', 'Science', 'English'].forEach((s, si) => call('marks.save', T, { cls: '10', exam: 'Unit Test 1', subject: s, max: 50, date: '2026-11-20', records: sh.students.map((x, i) => ({ studentId: x.id, marks: 30 + ((i * 7 + si * 3) % 20) })) }));
+// first student: a graded submission
+const first = stu.created[0];
+const S1 = m.call({ action: 'login', username: first.username, password: first.password }).data;
+const stoken = call('changePassword', S1.token, { oldPassword: first.password, newPassword: 'student123' }).token;
+call('s.submit', stoken, { assignmentId: a2.id, text: 'Balanced all 8 equations.', url: 'https://drive.google.com/file/d/mine/view', fileName: 'sheet.pdf' });
+const sub = call('submissions.list', T, { assignmentId: a2.id }).students.find(s => s.sub).sub;
+call('submissions.grade', T, { id: sub.id, marks: 18, feedback: 'Well done. Check equation 6 again.' });
+const others = stu.created.slice(1, 5).map(c => { const l = m.call({ action: 'login', username: c.username, password: c.password }).data; const tk = call('changePassword', l.token, { oldPassword: c.password, newPassword: 'student123' }).token; call('s.submit', tk, { assignmentId: a1.id, text: 'My answers for ' + c.name }); return c; });
+
+const creds = { admin: { username: 'admin', password: 'Admin@12345' }, teacher: { username: 'revathi', password: 'teacher123' }, student: { username: first.username, password: 'student123', name: first.name }, fresh: stu.created[9], all: stu.created.map(c => c.username) };
+fs.writeFileSync(path.join(__dirname, '.creds.json'), JSON.stringify(creds, null, 1));
+
+// ---- servers ----
+function api() {
+  return http.createServer((req, res) => {
+    const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*', 'Content-Type': 'application/json' };
+    if (req.method === 'OPTIONS') { res.writeHead(204, cors); return res.end(); }
+    let body = ''; req.on('data', c => body += c);
+    req.on('end', () => setTimeout(() => { const out = req.method === 'POST' ? m.ctx.doPost({ postData: { contents: body } }) : m.ctx.doGet({}); res.writeHead(200, cors); res.end(out.getContent()); }, 40));
+  }).listen(8787);
+}
+const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
+function statics(dir, port, extra) {
+  return http.createServer((req, res) => {
+    let p = decodeURIComponent(req.url.split('?')[0]); if (p === '/') p = '/index.html';
+    if (p === '/js/config.js') { res.writeHead(200, { 'Content-Type': 'text/javascript' }); return res.end("window.LMS_CONFIG={API_URL:'http://localhost:8787',SCHOOL_NAME:'Test School'};"); }
+    const f = path.join(dir, p);
+    if (!f.startsWith(dir) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { res.writeHead(404); return res.end('nf'); }
+    res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream', 'Cache-Control': 'no-store' }); fs.createReadStream(f).pipe(res);
+  }).listen(port);
+}
+api(); statics(path.join(root, 'student-site'), 8788);
+const adminDir = path.join(root, 'admin-app', 'assets', 'www');
+if (fs.existsSync(adminDir)) statics(adminDir, 8789);
+console.log('dev servers up: api 8787, student 8788, admin 8789');
