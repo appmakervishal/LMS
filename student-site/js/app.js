@@ -5,6 +5,7 @@
   var S = { user: null, config: null, badge: { tasks: 0, quiz: 0 } };
   var routeToken = 0, mainEl = null, tabbar = null, titleEl = null, deferredInstall = null;
   var ROUTES = ['home', 'learn', 'tasks', 'quiz', 'more', 'announcements', 'attendance', 'marks', 'timetable', 'account'];
+  var SIDE_ONLY = [['announcements', 'Notice board', 'bell'], ['attendance', 'Attendance', 'cal'], ['marks', 'Results', 'chart'], ['timetable', 'Timetable', 'clock'], ['account', 'Account', 'user']];
   var TABS = [['home', 'Home', 'home'], ['learn', 'Learn', 'book'], ['tasks', 'Tasks', 'task'], ['quiz', 'Quizzes', 'quiz'], ['more', 'More', 'more']];
 
   window.addEventListener('beforeinstallprompt', function (e) { e.preventDefault(); deferredInstall = e; });
@@ -129,9 +130,15 @@
     var refresh = h('button', { class: 'icon-btn', 'aria-label': 'Refresh', onclick: function () { route(); } }, LMS.icon('clock', 22));
     refresh.innerHTML = ''; refresh.appendChild(refreshIcon());
     mainEl = h('main', { class: 'page', id: 'main' });
-    tabbar = h('nav', { class: 'tabbar' }, TABS.map(function (t) {
-      return h('a', { class: 'tab', href: '#/' + t[0], 'data-r': t[0] }, LMS.icon(t[2], 23), t[1], h('span', { class: 'dot', id: 'dot-' + t[0], style: 'display:none' }));
-    }));
+    var links = TABS.map(function (t) {
+      return h('a', { class: 'tab' + (t[0] === 'more' ? ' more-tab' : ''), href: '#/' + t[0], 'data-r': t[0] }, LMS.icon(t[2], 23), h('span', { class: 'lbl' }, t[1]), h('span', { class: 'dot', id: 'dot-' + t[0], style: 'display:none' }));
+    });
+    SIDE_ONLY.forEach(function (t) {
+      links.splice(links.length - 1, 0, h('a', { class: 'tab side-only', href: '#/' + t[0], 'data-r': t[0] }, LMS.icon(t[2], 23), h('span', { class: 'lbl' }, t[1])));
+    });
+    links.unshift(h('div', { class: 'side-brand' }, h('div', { class: 'sb-logo' }, LMS.icon('book', 22)), h('div', null, h('b', null, 'Student Portal'), h('div', { class: 'small' }, 'Class ' + S.user.cls + (S.user.section ? ' ' + S.user.section : '')))));
+    tabbar = h('nav', { class: 'tabbar', 'aria-label': 'Main' }, links);
+    tabbar.appendChild(h('div', { class: 'side-user' }, LMS.avatar(S.user.name), h('div', { class: 'grow', style: 'margin-left:10px' }, h('div', { class: 'bold nm' }, S.user.name), h('button', { class: 'link-btn', style: 'padding:0', onclick: function () { LMS.confirm('Sign out of this device?', 'Sign out').then(function (ok) { if (ok) logout(); }); } }, 'Sign out'))));
     root.appendChild(h('header', { class: 'appbar' }, titleEl, refresh));
     root.appendChild(mainEl); root.appendChild(tabbar);
     setBadges();
@@ -149,8 +156,8 @@
     if (ROUTES.indexOf(name) < 0) name = 'home';
     routeToken++;
     var tabName = ['announcements', 'attendance', 'marks', 'timetable', 'account'].indexOf(name) >= 0 ? 'more' : name;
-    [].forEach.call(tabbar.querySelectorAll('.tab'), function (a) { a.classList.toggle('on', a.getAttribute('data-r') === tabName); });
-    LMS.clear(mainEl); window.scrollTo(0, 0);
+    [].forEach.call(tabbar.querySelectorAll('.tab'), function (a) { var r = a.getAttribute('data-r'); a.classList.toggle('on', r === tabName); a.classList.toggle('on-side', r === name); });
+    LMS.clear(mainEl); mainEl.className = 'page v-' + name; window.scrollTo(0, 0);
     var cfg = S.config || {};
     titleEl.textContent = '';
     titleEl.appendChild(document.createTextNode(cfg.schoolName || LMS.cfg.SCHOOL_NAME || 'Student Portal'));
@@ -160,7 +167,7 @@
   }
   var VIEW_TITLES = { home: 'Home', learn: 'Learn', tasks: 'Tasks', quiz: 'Quizzes', more: 'More', announcements: 'Notice board', attendance: 'Attendance', marks: 'Results', timetable: 'Timetable', account: 'Account' };
   function pageHead(title, back) {
-    return h('div', { class: 'row mb' }, back ? h('a', { class: 'icon-btn', href: '#/more', 'aria-label': 'Back' }, LMS.icon('back', 24)) : null, h('h1', { style: 'font-size:24px' }, title));
+    return h('div', { class: 'row mb' }, back ? h('a', { class: 'icon-btn back-btn', href: '#/more', 'aria-label': 'Back' }, LMS.icon('back', 24)) : null, h('h1', { style: 'font-size:24px' }, title));
   }
 
   /* ---------- HOME ---------- */
@@ -177,30 +184,34 @@
         h('a', { class: 'stat', href: '#/tasks', style: 'text-decoration:none;color:inherit' }, h('div', { class: 'n' }, d.pendingCount), h('div', { class: 'l' }, 'Tasks to do')),
         h('a', { class: 'stat', href: '#/quiz', style: 'text-decoration:none;color:inherit' }, h('div', { class: 'n' }, d.quizCount), h('div', { class: 'l' }, 'Open quizzes')),
         h('a', { class: 'stat', href: '#/attendance', style: 'text-decoration:none;color:inherit' }, h('div', { class: 'n' }, pct === null ? '-' : Math.round(pct) + '%'), h('div', { class: 'l' }, 'Attendance'))));
+      var grid = h('div', { class: 'home-grid' }), colA = h('div', { class: 'col' }), colB = h('div', { class: 'col' });
+      function blk(order, parent, title, link, nodes) {
+        var b = h('div', { class: 'blk', style: 'order:' + order }, h('div', { class: 'section-title' }, h('h2', null, title), link ? h('a', { href: link[0] }, link[1]) : null));
+        nodes.forEach(function (n) { b.appendChild(n); }); parent.appendChild(b);
+      }
       if (d.timetable.length) {
         var tt = h('div', { class: 'card' });
         d.timetable.forEach(function (t) {
           tt.appendChild(h('div', { class: 'period' }, h('div', { class: 'no' }, t.period), h('div', { class: 'grow' }, h('div', { class: 'bold' }, t.subject), h('div', { class: 'small muted' }, t.teacher || '')), h('div', { class: 'small muted nowrap' }, (t.start || '') + (t.end ? ' - ' + t.end : ''))));
         });
-        el.appendChild(h('div', { class: 'section-title' }, h('h2', null, 'Today - ' + d.today), h('a', { href: '#/timetable' }, 'Full week'))); el.appendChild(tt);
+        blk(1, colB, 'Today - ' + d.today, ['#/timetable', 'Full week'], [tt]);
       }
       if (d.quizzes.length) {
-        el.appendChild(h('div', { class: 'section-title' }, h('h2', null, 'Quizzes open now'), h('a', { href: '#/quiz' }, 'See all')));
-        d.quizzes.forEach(function (q) {
-          el.appendChild(h('div', { class: 'item', onclick: function () { location.hash = '#/quiz'; } }, h('div', { class: 'ic' }, LMS.icon('quiz')), h('div', { class: 'body' }, h('div', { class: 't' }, q.title), h('div', { class: 's' }, [q.subject, q.minutes ? q.minutes + ' min' : 'No time limit'].filter(Boolean).join(' - '))),
-            q.openTill ? h('div', { class: 'end small muted' }, 'till ' + LMS.fmtDT(q.openTill)) : null));
-        });
+        blk(2, colA, 'Quizzes open now', ['#/quiz', 'See all'], d.quizzes.map(function (q) {
+          return h('div', { class: 'item', onclick: function () { location.hash = '#/quiz'; } }, h('div', { class: 'ic' }, LMS.icon('quiz')), h('div', { class: 'body' }, h('div', { class: 't' }, q.title), h('div', { class: 's' }, [q.subject, q.minutes ? q.minutes + ' min' : 'No time limit'].filter(Boolean).join(' - '))),
+            q.openTill ? h('div', { class: 'end small muted' }, 'till ' + LMS.fmtDT(q.openTill)) : null);
+        }));
       }
       if (d.pending.length) {
-        el.appendChild(h('div', { class: 'section-title' }, h('h2', null, 'To do'), h('a', { href: '#/tasks' }, 'See all')));
-        d.pending.forEach(function (a) {
+        blk(3, colA, 'To do', ['#/tasks', 'See all'], d.pending.map(function (a) {
           var due = LMS.dueText(a.due);
-          el.appendChild(h('div', { class: 'item', onclick: function () { location.hash = '#/tasks'; } }, h('div', { class: 'ic ' + due.cls }, LMS.icon('task')), h('div', { class: 'body' }, h('div', { class: 't' }, a.title), h('div', { class: 's' }, a.subject || '')), h('div', { class: 'end' }, LMS.badge(due.text, due.cls))));
-        });
+          return h('div', { class: 'item', onclick: function () { location.hash = '#/tasks'; } }, h('div', { class: 'ic ' + due.cls }, LMS.icon('task')), h('div', { class: 'body' }, h('div', { class: 't' }, a.title), h('div', { class: 's' }, a.subject || '')), h('div', { class: 'end' }, LMS.badge(due.text, due.cls)));
+        }));
       }
-      el.appendChild(h('div', { class: 'section-title' }, h('h2', null, 'Notice board'), h('a', { href: '#/announcements' }, 'See all')));
-      if (!d.announcements.length) el.appendChild(h('div', { class: 'card flat muted center' }, 'No announcements yet'));
-      d.announcements.slice(0, 3).forEach(function (a) { el.appendChild(annCard(a)); });
+      var notes = d.announcements.length ? d.announcements.slice(0, 3).map(annCard) : [h('div', { class: 'card flat muted center' }, 'No announcements yet')];
+      blk(4, colB, 'Notice board', ['#/announcements', 'See all'], notes);
+      if (!colA.firstChild) colA.appendChild(h('div', { class: 'blk' }, h('div', { class: 'section-title' }, h('h2', null, 'To do')), h('div', { class: 'card flat muted center' }, 'Nothing pending - well done!')));
+      grid.appendChild(colA); grid.appendChild(colB); el.appendChild(grid);
     });
   };
   function annCard(a) {
@@ -216,7 +227,7 @@
     loadInto(holder, 'materials', 's.materials', {}, function (list, el) {
       if (!list.length) { el.appendChild(LMS.empty('Nothing here yet', 'Your teachers will add notes, videos and links here.', 'book')); return; }
       var subs = []; list.forEach(function (m) { if (m.subject && subs.indexOf(m.subject) < 0) subs.push(m.subject); });
-      var chips = h('div', { class: 'chips' }), out = h('div');
+      var chips = h('div', { class: 'chips' }), out = h('div', { class: 'list-grid' });
       var search = h('div', { class: 'search' }, LMS.icon('search', 20), h('input', { class: 'input', placeholder: 'Search lessons', oninput: LMS.debounce(function (e) { q = e.target.value.trim().toLowerCase(); draw(); }, 150) }));
       function draw() {
         LMS.clear(chips);
@@ -249,7 +260,7 @@
       var todo = list.filter(function (a) { return !a.sub; }).sort(function (a, b) { return LMS.cmp(a.due || '9', b.due || '9'); });
       var done = list.filter(function (a) { return a.sub; }).sort(function (a, b) { return LMS.cmp(b.sub.submittedAt, a.sub.submittedAt); });
       if (mode === null) mode = todo.length ? 'todo' : 'done';
-      var seg = h('div', { class: 'seg' }), out = h('div');
+      var seg = h('div', { class: 'seg' }), out = h('div', { class: 'list-grid' });
       function draw() {
         LMS.clear(seg);
         [['todo', 'To do (' + todo.length + ')'], ['done', 'Submitted (' + done.length + ')']].forEach(function (s) { seg.appendChild(h('button', { class: mode === s[0] ? 'on' : '', onclick: function () { mode = s[0]; draw(); } }, s[1])); });
@@ -305,6 +316,7 @@
     var holder = h('div'); box.appendChild(holder);
     loadInto(holder, 'quizzes', 's.quizzes', {}, function (list, el) {
       if (!list.length) { el.appendChild(LMS.empty('No quizzes yet', 'New quizzes will show up here.', 'quiz')); return; }
+      el.className = 'list-grid';
       var open = list.filter(function (q) { return q.status === 'open' || q.inProgress; }), rest = list.filter(function (q) { return open.indexOf(q) < 0; });
       if (open.length) el.appendChild(h('div', { class: 'section-title', style: 'margin-top:4px' }, h('h2', null, 'Open now')));
       open.forEach(function (q) { el.appendChild(quizItem(q)); });
@@ -465,7 +477,7 @@
     var holder = h('div'); box.appendChild(holder);
     loadInto(holder, 'ann', 's.announcements', {}, function (list, el) {
       if (!list.length) return el.appendChild(LMS.empty('No announcements', '', 'bell'));
-      list.forEach(function (a) { el.appendChild(annCard(a)); });
+      el.className = 'list-grid'; list.forEach(function (a) { el.appendChild(annCard(a)); });
     });
   };
 
@@ -501,6 +513,7 @@
     var holder = h('div'); box.appendChild(holder);
     loadInto(holder, 'marks', 's.marks', {}, function (list, el) {
       if (!list.length) return el.appendChild(LMS.empty('No results yet', 'Marks will appear after your teachers enter them.', 'chart'));
+      el.className = 'list-grid';
       list.forEach(function (e) {
         var card = h('div', { class: 'card' }, h('div', { class: 'row between' }, h('h3', null, e.exam), h('span', { class: 'small muted' }, LMS.fmtDate(e.date))));
         e.items.forEach(function (it) { card.appendChild(h('div', { class: 'marks-row' }, h('span', null, it.subject), h('b', null, it.marks === null ? 'Absent' : it.marks + ' / ' + it.max))); });
@@ -543,6 +556,16 @@
     box.appendChild(h('button', { class: 'btn block mt', onclick: function () { LMS.confirm('Sign out of this device?', 'Sign out').then(function (ok) { if (ok) logout(); }); } }, LMS.icon('logout', 18), 'Sign out'));
     box.appendChild(h('p', { class: 'muted small center mt' }, 'Portal v' + ((S.config && S.config.version) || '1.0.0')));
   };
+
+  /* keyboard: make clickable cards/items work with Enter / Space (laptops) */
+  function keyable(root0) {
+    [].forEach.call(root0.querySelectorAll('.item:not([tabindex]), .card.tap:not([tabindex])'), function (n) { if (n.tagName !== 'A') { n.setAttribute('tabindex', '0'); n.setAttribute('role', 'button'); } });
+  }
+  new MutationObserver(function () { keyable(document.body); }).observe(document.body, { childList: true, subtree: true });
+  document.addEventListener('keydown', function (e) {
+    var t = e.target;
+    if ((e.key === 'Enter' || e.key === ' ') && t && t.getAttribute && t.getAttribute('role') === 'button' && t.tagName !== 'BUTTON') { e.preventDefault(); t.click(); }
+  });
 
   boot();
   if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0) navigator.serviceWorker.register('sw.js').catch(function () {});
