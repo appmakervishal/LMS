@@ -4,8 +4,8 @@
   var h = LMS.h, root = document.getElementById('app');
   var S = { user: null, config: null, badge: { tasks: 0, quiz: 0 } };
   var routeToken = 0, mainEl = null, tabbar = null, titleEl = null, deferredInstall = null;
-  var ROUTES = ['home', 'learn', 'tasks', 'quiz', 'more', 'announcements', 'attendance', 'marks', 'timetable', 'account'];
-  var SIDE_ONLY = [['announcements', 'Notice board', 'bell'], ['attendance', 'Attendance', 'cal'], ['marks', 'Results', 'chart'], ['timetable', 'Timetable', 'clock'], ['account', 'Account', 'user']];
+  var ROUTES = ['home', 'learn', 'tasks', 'quiz', 'more', 'announcements', 'attendance', 'marks', 'timetable', 'account', 'doubts', 'report'];
+  var SIDE_ONLY = [['doubts', 'Ask a teacher', 'quiz'], ['announcements', 'Notice board', 'bell'], ['report', 'My report', 'file'], ['attendance', 'Attendance', 'cal'], ['marks', 'Results', 'chart'], ['timetable', 'Timetable', 'clock'], ['account', 'Account', 'user']];
   var TABS = [['home', 'Home', 'home'], ['learn', 'Learn', 'book'], ['tasks', 'Tasks', 'task'], ['quiz', 'Quizzes', 'quiz'], ['more', 'More', 'more']];
 
   window.addEventListener('beforeinstallprompt', function (e) { e.preventDefault(); deferredInstall = e; });
@@ -120,12 +120,13 @@
   }
 
   function logout() {
-    LMS.store.del('lms_token'); LMS.store.del('lms_user'); clearCache(); S.user = null; location.hash = ''; showLogin();
+    LMS.store.del('lms_token'); LMS.store.del('lms_user'); clearCache(); S.user = null; document.body.classList.remove('junior'); location.hash = ''; showLogin();
   }
 
   /* ---------- shell & router ---------- */
   function buildShell() {
     LMS.clear(root);
+    document.body.classList.toggle('junior', S.user.comp === 'primary');
     titleEl = h('div', { class: 'title' });
     var refresh = h('button', { class: 'icon-btn', 'aria-label': 'Refresh', onclick: function () { route(); } }, LMS.icon('clock', 22));
     refresh.innerHTML = ''; refresh.appendChild(refreshIcon());
@@ -151,11 +152,30 @@
   window.addEventListener('hashchange', function () { if (S.user && !S.user.mustChange && mainEl) route(); });
 
   var VIEWS = {};
+  /* ---------- Junior (Primary) helpers ---------- */
+  function junior() { return !!(S.user && S.user.comp === 'primary'); }
+  var EMOJI = [[/math|number|sum/i, '\u2795'], [/eng|read|phonic|rhyme|story/i, '\uD83D\uDCD6'], [/tam|hindi|telugu|malay|kannada|sanskrit|french|language/i, '\uD83D\uDDE3\uFE0F'], [/evs|environment|plant|nature/i, '\uD83C\uDF33'],
+    [/sci|bio|chem|phys/i, '\uD83D\uDD2C'], [/social|history|geo|civic/i, '\uD83C\uDF0D'], [/comput|it\b|coding|ai\b/i, '\uD83D\uDCBB'], [/art|draw|paint|craft/i, '\uD83C\uDFA8'], [/music|song|dance/i, '\uD83C\uDFB5'],
+    [/gk|general|moral|value/i, '\uD83D\uDCA1'], [/sport|pe\b|physical|game|yoga/i, '\u26BD']];
+  function ico(subject, fallback, size) {
+    if (junior() && subject) {
+      for (var i = 0; i < EMOJI.length; i++) if (EMOJI[i][0].test(subject)) return h('span', { class: 'emo' }, EMOJI[i][1]);
+    }
+    return LMS.icon(fallback, size);
+  }
+  function speak(text) {
+    try {
+      if (!window.speechSynthesis) return LMS.toast('Reading aloud is not available on this device');
+      window.speechSynthesis.cancel();
+      var u = new SpeechSynthesisUtterance(text); u.lang = 'en-IN'; u.rate = 0.9; window.speechSynthesis.speak(u);
+    } catch (e) {}
+  }
+  function stars(pct) { var n = pct >= 90 ? 5 : pct >= 75 ? 4 : pct >= 55 ? 3 : pct >= 35 ? 2 : 1, out = ''; for (var i = 0; i < 5; i++) out += i < n ? '\u2B50' : '\u2606'; return out; }
   function route() {
     var name = (location.hash.replace(/^#\/?/, '').split('?')[0]) || 'home';
     if (ROUTES.indexOf(name) < 0) name = 'home';
     routeToken++;
-    var tabName = ['announcements', 'attendance', 'marks', 'timetable', 'account'].indexOf(name) >= 0 ? 'more' : name;
+    var tabName = ['announcements', 'attendance', 'marks', 'timetable', 'account', 'doubts', 'report'].indexOf(name) >= 0 ? 'more' : name;
     [].forEach.call(tabbar.querySelectorAll('.tab'), function (a) { var r = a.getAttribute('data-r'); a.classList.toggle('on', r === tabName); a.classList.toggle('on-side', r === name); });
     LMS.clear(mainEl); mainEl.className = 'page v-' + name; window.scrollTo(0, 0);
     var cfg = S.config || {};
@@ -165,7 +185,7 @@
     document.title = (VIEW_TITLES[name] || 'Home') + ' - Student Portal';
     VIEWS[name](mainEl);
   }
-  var VIEW_TITLES = { home: 'Home', learn: 'Learn', tasks: 'Tasks', quiz: 'Quizzes', more: 'More', announcements: 'Notice board', attendance: 'Attendance', marks: 'Results', timetable: 'Timetable', account: 'Account' };
+  var VIEW_TITLES = { home: 'Home', learn: 'Learn', tasks: 'Tasks', quiz: 'Quizzes', more: 'More', announcements: 'Notice board', attendance: 'Attendance', marks: 'Results', doubts: 'Ask a teacher', report: 'My report', timetable: 'Timetable', account: 'Account' };
   function pageHead(title, back) {
     return h('div', { class: 'row mb' }, back ? h('a', { class: 'icon-btn back-btn', href: '#/more', 'aria-label': 'Back' }, LMS.icon('back', 24)) : null, h('h1', { style: 'font-size:24px' }, title));
   }
@@ -175,7 +195,7 @@
     var first = S.user.name.split(' ')[0];
     var hr = new Date().getHours(), greet = hr < 12 ? 'Good morning' : hr < 17 ? 'Good afternoon' : 'Good evening';
     var holder = h('div');
-    box.appendChild(h('div', { class: 'hero' }, h('h1', null, greet + ', ' + first), h('p', null, new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' }))));
+    box.appendChild(h('div', { class: 'hero' }, h('h1', null, junior() ? 'Hello, ' + first + '! \uD83D\uDC4B' : greet + ', ' + first), h('p', null, (junior() ? 'Let\u2019s learn something new today \u2728  -  ' : '') + new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' }))));
     box.appendChild(holder);
     loadInto(holder, 'dash', 's.dashboard', {}, function (d, el) {
       S.badge.tasks = d.pendingCount; S.badge.quiz = d.quizCount; setBadges();
@@ -198,14 +218,14 @@
       }
       if (d.quizzes.length) {
         blk(2, colA, 'Quizzes open now', ['#/quiz', 'See all'], d.quizzes.map(function (q) {
-          return h('div', { class: 'item', onclick: function () { location.hash = '#/quiz'; } }, h('div', { class: 'ic' }, LMS.icon('quiz')), h('div', { class: 'body' }, h('div', { class: 't' }, q.title), h('div', { class: 's' }, [q.subject, q.minutes ? q.minutes + ' min' : 'No time limit'].filter(Boolean).join(' - '))),
+          return h('div', { class: 'item', onclick: function () { location.hash = '#/quiz'; } }, h('div', { class: 'ic' }, ico(q.subject, 'quiz')), h('div', { class: 'body' }, h('div', { class: 't' }, q.title), h('div', { class: 's' }, [q.subject, q.minutes ? q.minutes + ' min' : 'No time limit'].filter(Boolean).join(' - '))),
             q.openTill ? h('div', { class: 'end small muted' }, 'till ' + LMS.fmtDT(q.openTill)) : null);
         }));
       }
       if (d.pending.length) {
         blk(3, colA, 'To do', ['#/tasks', 'See all'], d.pending.map(function (a) {
           var due = LMS.dueText(a.due);
-          return h('div', { class: 'item', onclick: function () { location.hash = '#/tasks'; } }, h('div', { class: 'ic ' + due.cls }, LMS.icon('task')), h('div', { class: 'body' }, h('div', { class: 't' }, a.title), h('div', { class: 's' }, a.subject || '')), h('div', { class: 'end' }, LMS.badge(due.text, due.cls)));
+          return h('div', { class: 'item', onclick: function () { location.hash = '#/tasks'; } }, h('div', { class: 'ic ' + due.cls }, ico(a.subject, 'task')), h('div', { class: 'body' }, h('div', { class: 't' }, a.title), h('div', { class: 's' }, a.subject || '')), h('div', { class: 'end' }, LMS.badge(due.text, due.cls)));
         }));
       }
       var notes = d.announcements.length ? d.announcements.slice(0, 3).map(annCard) : [h('div', { class: 'card flat muted center' }, 'No announcements yet')];
@@ -236,7 +256,7 @@
         var shown = list.filter(function (m) { return (!subject || m.subject === subject) && (!q || (m.title + ' ' + m.subject + ' ' + m.body).toLowerCase().indexOf(q) >= 0); });
         if (!shown.length) out.appendChild(LMS.empty('No matches', '', 'search'));
         shown.forEach(function (m) {
-          out.appendChild(h('div', { class: 'item', onclick: function () { openMaterial(m); } }, h('div', { class: 'ic' }, LMS.icon(LMS.kindIcon(m.kind))),
+          out.appendChild(h('div', { class: 'item', onclick: function () { openMaterial(m); } }, h('div', { class: 'ic' }, ico(m.subject, LMS.kindIcon(m.kind))),
             h('div', { class: 'body' }, h('div', { class: 't' }, m.title), h('div', { class: 's' }, [m.subject, LMS.fmtDate(m.createdAt)].filter(Boolean).join(' - ')))));
         });
       }
@@ -273,7 +293,7 @@
           else if (a.sub.marks !== null) st = LMS.badge(a.sub.marks + ' / ' + a.maxMarks, 'ok');
           else st = LMS.badge(a.sub.late ? 'Submitted late' : 'Submitted', a.sub.late ? 'warn' : 'info');
           out.appendChild(h('div', { class: 'item', onclick: function () { openTask(a); } },
-            h('div', { class: 'ic ' + (a.sub ? (a.sub.marks !== null ? 'ok' : '') : due.cls) }, LMS.icon(a.sub && a.sub.marks !== null ? 'check' : 'task')),
+            h('div', { class: 'ic ' + (a.sub ? (a.sub.marks !== null ? 'ok' : '') : due.cls) }, a.sub && a.sub.marks !== null ? LMS.icon('check') : ico(a.subject, 'task')),
             h('div', { class: 'body' }, h('div', { class: 't' }, a.title), h('div', { class: 's' }, [a.subject, a.due ? 'Due ' + LMS.fmtDT(a.due) : ''].filter(Boolean).join(' - '))), h('div', { class: 'end' }, st)));
         });
       }
@@ -290,6 +310,8 @@
     var info = h('div', null,
       h('div', { class: 'row wrap sp' }, a.subject ? LMS.badge(a.subject) : null, LMS.badge('Max ' + a.maxMarks + ' marks', 'info'), a.due ? LMS.badge(sub ? 'Due ' + LMS.fmtDT(a.due) : due.text, sub ? '' : due.cls) : null),
       a.body ? h('div', { class: 'material-body pre' }, LMS.linkify(a.body)) : null,
+      a.rubric && a.rubric.length ? h('div', { class: 'card flat mt-s' }, h('div', { class: 'muted small' }, graded ? 'Your marks by part' : 'How you will be marked'),
+        a.rubric.map(function (r, i) { return h('div', { class: 'kv' }, h('span', null, r.c), h('b', null, (graded && sub.scores && sub.scores[i] !== null && sub.scores[i] !== undefined ? sub.scores[i] + ' / ' : '') + r.m + (graded ? '' : ' marks'))); })) : null,
       a.url ? h('a', { class: 'btn block', href: a.url, target: '_blank', rel: 'noopener' }, LMS.icon('file', 18), 'Open attachment') : null);
     var body = h('div', null, info, h('div', { class: 'hr' }));
     var m, foot = null;
@@ -331,7 +353,7 @@
     else if (q.status === 'closed' && !q.best) st = LMS.badge('Closed', 'bad');
     else if (q.best) st = LMS.badge(q.best.score + ' / ' + q.best.total, 'ok');
     else st = LMS.badge('Open', 'ok');
-    return h('div', { class: 'item', onclick: function () { quizDetail(q); } }, h('div', { class: 'ic' }, LMS.icon('quiz')),
+    return h('div', { class: 'item', onclick: function () { quizDetail(q); } }, h('div', { class: 'ic' }, ico(q.subject, 'quiz')),
       h('div', { class: 'body' }, h('div', { class: 't' }, q.title), h('div', { class: 's' }, [q.subject, q.questionCount + ' questions', q.minutes ? q.minutes + ' min' : 'No time limit'].filter(Boolean).join(' - '))), h('div', { class: 'end' }, st));
   }
   function quizDetail(q) {
@@ -385,6 +407,8 @@
       LMS.clear(main);
       main.appendChild(h('div', { class: 'q-no' }, 'Question ' + (idx + 1) + ' of ' + Q.length + (q.m > 1 ? '  -  ' + q.m + ' marks' : '')));
       main.appendChild(h('div', { class: 'q-text' }, q.q));
+      if (q.img) main.appendChild(h('img', { class: 'q-img', src: q.img, alt: 'Picture for the question', loading: 'lazy', onerror: function (e) { e.target.style.display = 'none'; } }));
+      if (window.speechSynthesis) main.appendChild(h('button', { class: 'speak', type: 'button', onclick: function () { speak(q.q + (q.t === 'short' ? '' : '. ' + q.o.map(function (t, i) { return 'Option ' + String.fromCharCode(65 + i) + '. ' + t; }).join('. '))); } }, '\uD83D\uDD0A Read aloud'));
       if (q.t === 'short') {
         main.appendChild(h('input', { class: 'input', placeholder: 'Type your answer', autocomplete: 'off', autocapitalize: 'none', value: ans[q.id] || '', oninput: function (e) { ans[q.id] = e.target.value; persist(); paintPalette(); } }));
       } else {
@@ -424,6 +448,7 @@
       LMS.clear(screen);
       var pct = r.total ? Math.round(r.score * 100 / r.total) : 0;
       var msg = pct >= 80 ? 'Excellent work!' : pct >= 50 ? 'Good effort - keep going!' : 'Keep practising, you will improve!';
+      if (junior()) msg = stars(pct) + '  ' + (pct >= 80 ? 'Super job!' : pct >= 50 ? 'Well done! Try again to get even better.' : 'Nice try! Practise and try again.');
       var foot = [];
       if (r.canReview) foot.push(h('button', { class: 'btn', onclick: function () { exit(); reviewQuiz(r.attemptId); } }, 'Review answers'));
       foot.push(h('button', { class: 'btn primary', onclick: exit }, 'Done'));
@@ -464,10 +489,54 @@
   }
 
   /* ---------- MORE ---------- */
+  /* ---------- ASK A TEACHER ---------- */
+  VIEWS.doubts = function (box) {
+    box.appendChild(pageHead('Ask a teacher', true));
+    var holder = h('div'); box.appendChild(holder);
+    function ask() {
+      var m, f = LMS.form([
+        { k: 'subject', label: 'Subject', type: 'select', options: [['', 'General']] },
+        { k: 'title', label: junior() ? 'What do you want to ask?' : 'Your question', req: true, max: 120, placeholder: 'e.g. How do I add fractions?' },
+        { k: 'body', label: 'More details (optional)', type: 'textarea', rows: 4, max: 1500 }]);
+      LMS.call('subjects.list').then(function (list) {
+        var sel = f.field('subject'); list.forEach(function (x) { sel.appendChild(h('option', { value: x.name }, x.name)); });
+      }, function () {});
+      var btn = h('button', { class: 'btn primary' }, 'Send to teacher');
+      btn.addEventListener('click', function () {
+        var v = f.get(true); if (!v) return;
+        LMS.busy(btn, LMS.call('s.doubtAsk', v)).then(function () { LMS.toast('Sent! Your teacher will reply here.', 'ok'); m.close(); route(); }, LMS.fail);
+      });
+      m = LMS.sheet({ title: 'Ask your teacher', body: f.el, footer: [btn] });
+    }
+    box.insertBefore(h('button', { class: 'btn primary block mb', onclick: ask }, LMS.icon('plus', 18), 'Ask a question'), holder);
+    LMS.call('s.doubts').then(function (list) {
+      LMS.clear(holder);
+      if (!list.length) { holder.appendChild(LMS.empty('No questions yet', 'Stuck on something? Tap "Ask a question" and your teacher will reply here.', 'quiz')); return; }
+      var grid = h('div', { class: 'list-grid' }); holder.appendChild(grid);
+      list.forEach(function (d) {
+        grid.appendChild(h('div', { class: 'card' }, h('div', { class: 'row between' }, h('b', null, d.title), LMS.badge(d.status === 'answered' ? 'Answered' : 'Waiting', d.status === 'answered' ? 'ok' : 'warn')),
+          h('div', { class: 'small muted' }, [d.subject, LMS.fmtDT(d.createdAt)].filter(Boolean).join(' - ')),
+          d.body ? h('div', { class: 'pre mt-s' }, d.body) : null,
+          d.answer ? h('div', { class: 'explain mt-s' }, h('b', null, 'Teacher: '), d.answer) : null));
+      });
+    }, function (e) { LMS.clear(holder); holder.appendChild(LMS.errorBox(e, function () { route(); })); });
+  };
+
+  /* ---------- MY REPORT ---------- */
+  VIEWS.report = function (box) {
+    box.appendChild(pageHead('My progress report', true));
+    var holder = h('div'); box.appendChild(holder); holder.appendChild(LMS.spinner());
+    LMS.call('s.report').then(function (r) {
+      LMS.clear(holder);
+      holder.appendChild(h('div', { class: 'row wrap sp noprint mb' }, h('button', { class: 'btn primary', onclick: function () { window.print(); } }, 'Print / Save as PDF')));
+      holder.appendChild(LMS.reportNode(r));
+    }, function (e) { LMS.clear(holder); holder.appendChild(LMS.errorBox(e, function () { route(); })); });
+  };
+
   VIEWS.more = function (box) {
     box.appendChild(h('div', { class: 'card row' }, LMS.avatar(S.user.name), h('div', { class: 'grow', style: 'margin-left:12px' }, h('h3', null, S.user.name), h('div', { class: 'small muted' }, 'Class ' + S.user.cls + (S.user.section ? ' ' + S.user.section : '') + (S.user.roll ? ' - Roll ' + S.user.roll : '')))));
     box.appendChild(h('div', { style: 'height:14px' }));
-    [['announcements', 'Notice board', 'bell', 'Announcements from school'], ['attendance', 'Attendance', 'cal', 'Your attendance record'], ['marks', 'Results', 'chart', 'Marks from tests and exams'], ['timetable', 'Timetable', 'clock', 'Weekly class schedule'], ['account', 'Account', 'user', 'Change password, sign out']].forEach(function (r) {
+    [['doubts', 'Ask a teacher', 'quiz', 'Stuck on something? Ask here'], ['report', 'My report', 'file', 'Progress report you can print'], ['announcements', 'Notice board', 'bell', 'Announcements from school'], ['attendance', 'Attendance', 'cal', 'Your attendance record'], ['marks', 'Results', 'chart', 'Marks from tests and exams'], ['timetable', 'Timetable', 'clock', 'Weekly class schedule'], ['account', 'Account', 'user', 'Change password, sign out']].forEach(function (r) {
       box.appendChild(h('a', { class: 'item', href: '#/' + r[0], style: 'text-decoration:none;color:inherit' }, h('div', { class: 'ic' }, LMS.icon(r[2])), h('div', { class: 'body' }, h('div', { class: 't' }, r[1]), h('div', { class: 's' }, r[3]))));
     });
   };
