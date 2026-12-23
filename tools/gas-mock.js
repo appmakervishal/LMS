@@ -15,6 +15,7 @@ function create(opts) {
   const files = [];
   const folders = {};
   let clockOffset = 0;
+  const counters = { reads: 0 };
 
   function tzParts(date, tz) {
     const f = new Intl.DateTimeFormat('en-CA', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', weekday: 'short' });
@@ -26,7 +27,10 @@ function create(opts) {
   class Range {
     constructor(sh, r, c, nr, nc) { this.sh = sh; this.r = r; this.c = c; this.nr = nr; this.nc = nc; this.text = false; }
     setNumberFormat(f) { if (f === '@') this.text = true; return this; }
+    getValue() { return this.getValues()[0][0]; }
+    setValue(v) { return this.setValues([[v]]); }
     getValues() {
+      counters.reads++;
       const out = [];
       for (let i = 0; i < this.nr; i++) { const row = []; for (let j = 0; j < this.nc; j++) { const v = (this.sh.data[this.r + i - 1] || [])[this.c + j - 1]; row.push(v === undefined ? '' : v); } out.push(row); }
       return out;
@@ -103,7 +107,12 @@ function create(opts) {
       openById: (id) => { if (!books[id]) throw new Error('No spreadsheet ' + id); return books[id]; }
     },
     PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => (k in props ? props[k] : null), setProperty: (k, v) => { props[k] = String(v); } }) },
-    CacheService: { getScriptCache: () => ({ get: (k) => (k in cache ? cache[k] : null), put: (k, v) => { cache[k] = String(v); }, remove: (k) => { delete cache[k]; } }) },
+    CacheService: { getScriptCache: () => ({
+      get: (k) => (k in cache ? cache[k] : null),
+      getAll: (ks) => { const o = {}; ks.forEach(k => { if (k in cache) o[k] = cache[k]; }); return o; },
+      put: (k, v) => { v = String(v); if (v.length > 100 * 1024) throw new Error('Argument too large: value'); cache[k] = v; },
+      putAll: (o) => { Object.keys(o).forEach(k => { const v = String(o[k]); if (v.length > 100 * 1024) throw new Error('Argument too large: value'); cache[k] = v; }); },
+      remove: (k) => { delete cache[k]; } }) },
     LockService: { getScriptLock: () => ({ waitLock() {}, tryLock() { return true; }, releaseLock() {} }) },
     ContentService: { MimeType: { JSON: 'json' }, createTextOutput: (s) => ({ s, setMimeType() { return this; }, getContent() { return this.s; } }) },
     DriveApp: {
@@ -116,7 +125,7 @@ function create(opts) {
   vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'backend', 'Code.gs'), 'utf8'), ctx, { filename: 'Code.gs' });
 
   return {
-    ctx, books, props, cache, files,
+    ctx, books, props, cache, files, counters,
     run: (fn) => vm.runInContext(fn + '()', ctx),
     call(payload) {
       const out = ctx.doPost({ postData: { contents: JSON.stringify(payload) } });

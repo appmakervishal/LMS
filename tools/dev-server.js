@@ -57,6 +57,24 @@ call('submissions.grade', T, { id: sub.id, marks: 18, feedback: 'Well done. Chec
 const others = stu.created.slice(1, 5).map(c => { const l = m.call({ action: 'login', username: c.username, password: c.password }).data; const tk = call('changePassword', l.token, { oldPassword: c.password, newPassword: 'student123' }).token; call('s.submit', tk, { assignmentId: a1.id, text: 'My answers for ' + c.name }); return c; });
 
 const creds = { admin: { username: 'admin', password: 'Admin@12345' }, teacher: { username: 'revathi', password: 'teacher123' }, student: { username: first.username, password: 'student123', name: first.name }, fresh: stu.created[9], all: stu.created.map(c => c.username) };
+// ---- primary (junior) seed + v2 features ----
+const jr = call('users.bulk', A, { rows: [{ name: 'Meena S', cls: '3', section: 'A', roll: '1', guardian: 'Mr Suresh', phone: '9000000001' }, { name: 'Kavin T', cls: '3', section: 'A', roll: '2' }] }).created;
+['Maths', 'English', 'EVS', 'Art'].forEach(n => call('subjects.save', A, { item: { cls: '3', name: n } }));
+call('materials.save', T, { item: { cls: '3', subject: 'EVS', title: 'Parts of a plant - story', kind: 'note', body: 'Roots, stem, leaves and flowers. Leaves make food for the plant.' } });
+call('materials.save', T, { item: { cls: '3', subject: 'Maths', title: 'Counting rhyme video', kind: 'video', url: 'https://youtu.be/example' } });
+call('assignments.save', T, { item: { cls: '3', subject: 'Art', title: 'Draw your favourite fruit', body: 'Colour it and upload a photo.', due: f(new Date(Date.now() + 3 * 86400e3)), maxMarks: 10 } });
+call('quizzes.save', T, { item: { cls: '3', subject: 'EVS', title: 'Plants - fun quiz', minutes: 0, published: true, showAnswers: true, shuffle: true, maxAttempts: 3, questions: [
+  { t: 'mcq', q: 'Which part of a plant makes food?', o: ['Root', 'Leaf', 'Stem', 'Seed'], a: 1, e: 'Leaves make food using sunlight.' },
+  { t: 'short', q: 'What do plants need to grow? (one word: water, air, ...)', a: 'water|sunlight|air' }] } });
+call('announcements.save', T, { item: { cls: '3', title: 'Bring crayons tomorrow', body: 'Art period - please bring crayons.' } });
+call('assignments.save', T, { item: { cls: '10', subject: 'English', title: 'Essay: My school', body: 'Write 200 words.', due: f(new Date(Date.now() + 6 * 86400e3)), rubric: [{ c: 'Content', m: 5 }, { c: 'Grammar', m: 3 }, { c: 'Neatness', m: 2 }] } });
+const bankQs = []; for (let i = 1; i <= 8; i++) bankQs.push({ cls: '10', subject: 'Maths', chapter: i <= 4 ? 'Real Numbers' : 'Polynomials', level: i % 2 ? 'easy' : 'medium', t: 'mcq', q: 'Bank question ' + i + ': what is ' + i + ' + ' + i + '?', o: [String(i), String(2 * i), String(3 * i), String(4 * i)], a: 1 });
+call('qbank.save', T, { items: bankQs });
+const jrTok = (() => { const l = m.call({ action: 'login', username: jr[0].username, password: jr[0].password }).data; return call('changePassword', l.token, { oldPassword: jr[0].password, newPassword: 'student123' }).token; })();
+call('s.doubtAsk', stoken, { subject: 'Maths', title: 'How do I find the HCF quickly?', body: 'I always get confused with prime factorisation.' });
+const d1 = call('doubts.list', T, {})[0]; call('doubts.answer', T, { id: d1.id, answer: 'List the prime factors of both numbers and multiply the common ones.' });
+call('s.doubtAsk', stoken, { subject: 'English', title: 'What is a diary entry format?' });
+creds.junior = { username: jr[0].username, password: 'student123', name: jr[0].name };
 fs.writeFileSync(path.join(__dirname, '.creds.json'), JSON.stringify(creds, null, 1));
 
 // ---- servers ----

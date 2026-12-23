@@ -48,7 +48,7 @@ with sync_playwright() as p:
 
     # people
     page.click('.tab[data-r=people]'); page.wait_for_selector('#main .item'); page.wait_for_timeout(200)
-    check('people: students listed', len(page.query_selector_all('#main .item')) == 11)
+    check('people: students listed', len(page.query_selector_all('#main .item')) == 13)
     page.screenshot(path=f'{OUT}/a02-people.png')
     page.select_option('#main .filters select >> nth=0', '9'); page.wait_for_timeout(500)
     check('people: class filter', len(page.query_selector_all('#main .item')) == 1)

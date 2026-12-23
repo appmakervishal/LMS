@@ -118,3 +118,25 @@
 }
 
 .card > .row.between + .marks-row { margin-top: 8px; }
+
+/* ================= Junior (Primary classes 1-5) ================= */
+.emo { font-size: 26px; line-height: 1; }
+.q-img { display: block; max-width: 100%; max-height: 260px; margin: 0 auto 14px; border-radius: 14px; border: 1px solid var(--line); background: #fff; }
+.speak { display: inline-flex; align-items: center; background: var(--soft); color: var(--soft-text); border: 0; border-radius: 99px; padding: 8px 16px; font-weight: 700; margin-bottom: 14px; }
+.noprint { }
+body.junior { font-size: 17px; }
+body.junior .appbar { background: linear-gradient(135deg, #3d4fd6, #7b3fe4); }
+body.junior .hero { background: linear-gradient(135deg, #ff7a59, #ffb347 55%, #ffd166); color: #3a1d00; border-radius: 26px; }
+body.junior .hero h1 { font-size: 28px; color: #3a1d00; } body.junior .hero p { color: #5a3300; }
+body.junior .card, body.junior .item, body.junior .stat { border-radius: 22px; }
+body.junior .item { padding: 16px; } body.junior .item .t { font-size: 18px; }
+body.junior .item .ic { width: 56px; height: 56px; border-radius: 18px; background: #fff3d6; }
+body.junior .btn { min-height: 54px; border-radius: 18px; font-size: 17px; }
+body.junior .opt { min-height: 66px; font-size: 20px; border-radius: 20px; }
+body.junior .opt .k { width: 36px; height: 36px; font-size: 16px; }
+body.junior .q-text { font-size: 24px; }
+body.junior .speak { font-size: 17px; padding: 11px 20px; background: #ffe9b0; color: #6b4300; }
+body.junior .tab svg { width: 28px; height: 28px; }
+body.junior .section-title h2 { font-size: 21px; }
+body.junior .score-big .n { color: #ff7a59; }
+@media print { .speak { display: none; } }

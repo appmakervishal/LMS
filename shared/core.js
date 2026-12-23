@@ -314,5 +314,54 @@
   LMS.pct = function (a, b) { return b ? Math.round(a * 1000 / b) / 10 : null; };
   LMS.cmp = function (a, b) { return a < b ? -1 : a > b ? 1 : 0; };
   LMS.kindIcon = function (k) { return { note: 'clipboard', pdf: 'file', video: 'video', link: 'link', file: 'file' }[k] || 'link'; };
+
+  /* ---------------- progress report (student site + admin app) ---------------- */
+  LMS.REPORT_CSS = '.rp{max-width:820px;margin:0 auto;background:#fff;color:#1c2333;font:14px/1.5 -apple-system,"Segoe UI",Roboto,Arial,sans-serif;padding:22px 24px;border:1px solid #e3e6ee;border-radius:14px}' +
+    '.rp h1{font:700 22px Georgia,serif;margin:0 0 2px}.rp h2{font:700 15px Georgia,serif;margin:20px 0 8px;padding-bottom:4px;border-bottom:2px solid #232f7a;color:#232f7a}' +
+    '.rp .sub{color:#667;font-size:13px}.rp .head{display:flex;justify-content:space-between;align-items:flex-end;flex-wrap:wrap;border-bottom:3px solid #232f7a;padding-bottom:10px}' +
+    '.rp table{width:100%;border-collapse:collapse;margin:4px 0}.rp th,.rp td{text-align:left;padding:6px 8px;border-bottom:1px solid #e3e6ee;font-size:13px}.rp th{background:#f1f3fa;font-weight:600}' +
+    '.rp td.n,.rp th.n{text-align:right;white-space:nowrap}.rp .kvs{display:flex;flex-wrap:wrap}.rp .kvs div{flex:1 1 130px;margin:4px 8px 4px 0;padding:8px 10px;background:#f6f7fb;border-radius:10px}' +
+    '.rp .kvs b{display:block;font-size:20px;font-family:Georgia,serif}.rp .kvs span{font-size:12px;color:#667}.rp .sign{display:flex;justify-content:space-between;margin-top:46px;font-size:12px;color:#667}.rp .sign div{border-top:1px solid #999;padding-top:4px;width:30%;text-align:center}' +
+    '.rp .tag{display:inline-block;padding:1px 8px;border-radius:99px;font-size:11px;background:#eef;}.rp .tag.ok{background:#dff5e6;color:#14673a}.rp .tag.bad{background:#fde3e3;color:#9b1c1c}.rp .tag.warn{background:#fff1d6;color:#8a5a00}' +
+    '@media print{body{background:#fff!important}.noprint,.appbar,.tabbar,.toasts{display:none!important}#app{padding-left:0!important}.page{padding:0!important;max-width:none!important}.rp{border:0;padding:0;max-width:none}}';
+  LMS.reportNode = function (r) {
+    if (!document.getElementById('rp-css')) { var st = document.createElement('style'); st.id = 'rp-css'; st.textContent = LMS.REPORT_CSS; document.head.appendChild(st); }
+    function tbl(head, rowsArr, numCols) {
+      return h('table', null, h('thead', null, h('tr', null, head.map(function (c, i) { return h('th', { class: numCols.indexOf(i) >= 0 ? 'n' : '' }, c); }))),
+        h('tbody', null, rowsArr.map(function (row) { return h('tr', null, row.map(function (c, i) { return h('td', { class: numCols.indexOf(i) >= 0 ? 'n' : '' }, c); })); })));
+    }
+    function kv(v, l) { return h('div', null, h('b', null, v), h('span', null, l)); }
+    var u = r.user, at = r.attendance, root = h('div', { class: 'rp' });
+    root.appendChild(h('div', { class: 'head' }, h('div', null, h('h1', null, r.school), h('div', { class: 'sub' }, 'Progress report  -  Academic year ' + r.year)), h('div', { class: 'sub' }, 'Generated ' + LMS.fmtDate(r.generated))));
+    root.appendChild(h('div', { class: 'kvs', style: 'margin-top:12px' }, kv(u.name, 'Student'), kv(u.cls + (u.section ? ' - ' + u.section : ''), 'Class'), kv(u.roll || '-', 'Roll no.'), kv(u.guardian || '-', 'Parent / guardian')));
+    root.appendChild(h('h2', null, 'Attendance'));
+    root.appendChild(at.total ? h('div', { class: 'kvs' }, kv(at.pct === null ? '-' : Math.round(at.pct) + '%', 'Attendance'), kv(at.present, 'Days present'), kv(at.absent, 'Days absent'), kv(at.late, 'Late'), kv(at.total, 'Days marked')) : h('div', { class: 'sub' }, 'No attendance recorded yet.'));
+    root.appendChild(h('h2', null, 'Exam results'));
+    if (!r.exams.length) root.appendChild(h('div', { class: 'sub' }, 'No marks entered yet.'));
+    r.exams.forEach(function (e) {
+      root.appendChild(h('div', { style: 'margin-top:8px' }, h('b', null, e.exam), h('span', { class: 'sub' }, '   ' + LMS.fmtDate(e.date))));
+      root.appendChild(tbl(['Subject', 'Marks', 'Out of'], e.items.map(function (i) { return [i.subject, i.marks === null ? 'Absent' : String(i.marks), String(i.max)]; }).concat([[h('b', null, 'Total'), h('b', null, String(e.got)), h('b', null, e.max + (e.pct !== null ? '  (' + e.pct + '%)' : ''))]]), [1, 2]));
+    });
+    if (r.subjects.length > 1) { root.appendChild(h('h2', null, 'Subject-wise average')); root.appendChild(tbl(['Subject', 'Average'], r.subjects.map(function (x) { return [x.subject, x.pct === null ? '-' : x.pct + '%']; }), [1])); }
+    root.appendChild(h('h2', null, 'Homework and tasks'));
+    if (!r.assignments.length) root.appendChild(h('div', { class: 'sub' }, 'No tasks yet.'));
+    else {
+      var cnt = { graded: 0, submitted: 0, missing: 0, pending: 0 }; r.assignments.forEach(function (a) { cnt[a.status]++; });
+      root.appendChild(h('div', { class: 'kvs' }, kv(cnt.graded + cnt.submitted, 'Submitted'), kv(cnt.graded, 'Marked'), kv(cnt.missing, 'Not submitted (past due)'), kv(cnt.pending, 'Still open')));
+      root.appendChild(tbl(['Task', 'Status', 'Marks'], r.assignments.map(function (a) {
+        var tag = h('span', { class: 'tag ' + (a.status === 'graded' ? 'ok' : a.status === 'missing' ? 'bad' : a.status === 'pending' ? 'warn' : '') }, a.status === 'graded' ? 'Marked' : a.status === 'submitted' ? 'Submitted' : a.status === 'missing' ? 'Not submitted' : 'Open');
+        return [(a.subject ? a.subject + ': ' : '') + a.title, tag, a.marks === null || a.marks === undefined ? '-' : a.marks + ' / ' + a.max];
+      }), [2]));
+    }
+    if (r.quizzes.length) { root.appendChild(h('h2', null, 'Quizzes')); root.appendChild(tbl(['Quiz', 'Best score'], r.quizzes.map(function (q) { return [q.title, q.score + ' / ' + q.total]; }), [1])); }
+    root.appendChild(h('div', { class: 'sign' }, h('div', null, 'Class teacher'), h('div', null, 'Parent / guardian'), h('div', null, 'Principal')));
+    return root;
+  };
+  LMS.reportDoc = function (r) {
+    var node = LMS.reportNode(r), t = (r.user.name || 'Student').replace(/[<>&"]/g, '');
+    return '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Progress report - ' + t + '</title><style>body{margin:0;padding:14px;background:#f4f5f9}' + LMS.REPORT_CSS + '</style></head><body>' + node.outerHTML + '</body></html>';
+  };
+  /* download a CSV the server built (works in the browser and in the Android app) */
+  LMS.saveCsv = function (d) { LMS.saveFile(d.filename, '\ufeff' + d.csv, 'text/csv'); LMS.toast('Saved ' + d.filename, 'ok'); };
   LMS.isNative = !!NB;
 })(window);

@@ -1,6 +1,6 @@
 /**
  * ============================================================
- *  VVM LMS  -  Google Apps Script backend  (v1.0.0)
+ *  VVM LMS  -  Google Apps Script backend  (v2.0.0)
  *  Secondary compartment learning management system
  * ============================================================
  *  - Storage : one Google Sheet (auto-created by setup())
@@ -18,7 +18,7 @@
  * ============================================================
  */
 
-var VERSION = '1.0.0';
+var VERSION = '2.0.0';
 var PW_ROUNDS = 200;
 var TOKEN_DAYS = 7;
 var MAX_FAILS = 6;          // wrong passwords before a temporary lock
@@ -31,11 +31,11 @@ var MAX_STAFF_UPLOAD = 12 * 1024 * 1024;
 /*  Schema  (name[:type]   s=text n=number b=boolean j=json)            */
 /* ------------------------------------------------------------------ */
 var SCHEMA = {
-  Users:         'id,role,username,name,cls,section,roll,phone,pass,salt,active:b,mustChange:b,createdAt,lastLogin',
+  Users:         'id,role,username,name,cls,section,roll,phone,pass,salt,active:b,mustChange:b,createdAt,lastLogin,guardian',
   Subjects:      'id,cls,name',
   Materials:     'id,cls,subject,title,kind,url,body,createdBy,createdAt',
-  Assignments:   'id,cls,subject,title,body,due,maxMarks:n,url,createdBy,createdAt',
-  Submissions:   'id,assignmentId,studentId,text,url,fileName,submittedAt,marks:n,feedback,gradedAt,gradedBy',
+  Assignments:   'id,cls,subject,title,body,due,maxMarks:n,url,createdBy,createdAt,rubric:j',
+  Submissions:   'id,assignmentId,studentId,text,url,fileName,submittedAt,marks:n,feedback,gradedAt,gradedBy,scores:j',
   Quizzes:       'id,cls,subject,title,minutes:n,questions:j,openFrom,openTill,maxAttempts:n,shuffle:b,showAnswers:b,published:b,createdBy,createdAt',
   Attempts:      'id,quizId,studentId,answers:j,score:n,total:n,startedAt:n,submittedAt:n,status',
   Announcements: 'id,cls,title,body,pinned:b,createdBy,createdAt',
@@ -43,6 +43,8 @@ var SCHEMA = {
   Marks:         'id,cls,exam,subject,studentId,marks:n,max:n,date,enteredBy',
   Timetable:     'id,cls,section,day,period:n,start,end,subject,teacher',
   Settings:      'key,value',
+  QBank:         'id,cls,subject,chapter,level,t,q,o:j,a,e,m:n,img,createdBy,createdAt',
+  Doubts:        'id,cls,subject,studentId,title,body,createdAt,status,answer,answeredBy,answeredAt',
   Log:           'ts,user,action,detail'
 };
 var COLS = {};
@@ -56,7 +58,8 @@ Object.keys(SCHEMA).forEach(function (t) {
 var DEFAULT_SETTINGS = {
   schoolName: 'Velammal Vidyalaya, Mangadu',
   academicYear: '2026-27',
-  classes: '6,7,8,9,10',
+  classes: '1,2,3,4,5,6,7,8,9,10',
+  primaryClasses: '1,2,3,4,5',
   sections: 'A,B,C,D',
   loginHelp: 'Forgot your password? Meet your class teacher.'
 };
@@ -98,7 +101,7 @@ function doPost(e) {
 }
 
 function dispatch(p) {
-  _cache = {}; _ss = null;
+  _cache = {}; _ss = null; _primary = null;
   var def = ACTIONS[p.action];
   if (!def) throw new ApiError('Unknown action: ' + p.action, 'bad');
   var user = null;
@@ -173,8 +176,43 @@ function enc(v, t) {
 }
 function toRow(t, o) { return COLS[t].map(function (c) { return enc(o[c.k], c.t); }); }
 
+/* Shared table cache (CacheService): a read costs ~1 s on a cold sheet but ~50 ms from cache.
+   Each table has a version key; every write bumps it, so stale data is never served.   */
+var CACHE_CHUNK = 90000, CACHE_MAX_CHUNKS = 24, CACHE_TTL = 21600;
+var NOCACHE = { Log: 1 };
+function verTag() { return Date.now().toString(36) + Math.floor(Math.random() * 1679616).toString(36); }
+function tver(t) {
+  var c = CacheService.getScriptCache(), v = c.get('v_' + t);
+  if (!v) { v = verTag(); c.put('v_' + t, v, CACHE_TTL); }
+  return v;
+}
+function bump(t) { try { CacheService.getScriptCache().put('v_' + t, verTag(), CACHE_TTL); } catch (e) {} }
+function cacheLoad(t) {
+  try {
+    var c = CacheService.getScriptCache(), ver = tver(t), meta = c.get('m_' + t + '_' + ver);
+    if (meta === null || meta === undefined) return { ver: ver, data: null, tryPut: true };
+    var n = Number(meta);
+    if (!n) return { ver: ver, data: null, tryPut: false };      // known to be too large to cache
+    var keys = []; for (var i = 0; i < n; i++) keys.push('d_' + t + '_' + ver + '_' + i);
+    var got = c.getAll(keys), json = '';
+    for (var j = 0; j < n; j++) { var part = got[keys[j]]; if (part === undefined || part === null) return { ver: ver, data: null, tryPut: true }; json += part; }
+    return { ver: ver, data: JSON.parse(json), tryPut: false };
+  } catch (e) { return { ver: '', data: null, tryPut: false }; }
+}
+function cacheSave(t, ver, list) {
+  try {
+    var c = CacheService.getScriptCache(), json = JSON.stringify(list), n = Math.ceil(json.length / CACHE_CHUNK);
+    if (n > CACHE_MAX_CHUNKS) { c.put('m_' + t + '_' + ver, '0', CACHE_TTL); return; }
+    var put = {};
+    for (var i = 0; i < n; i++) put['d_' + t + '_' + ver + '_' + i] = json.substr(i * CACHE_CHUNK, CACHE_CHUNK);
+    c.putAll(put, CACHE_TTL);
+    c.put('m_' + t + '_' + ver, String(n), CACHE_TTL);
+  } catch (e) {}
+}
 function rows(t) {
   if (_cache[t]) return _cache[t];
+  var cl = NOCACHE[t] ? { data: null, tryPut: false } : cacheLoad(t);
+  if (cl.data) { _cache[t] = cl.data; return cl.data; }
   var sh = sheet(t), cols = COLS[t], n = sh.getLastRow(), out = [];
   if (n > 1) {
     var vals = sh.getRange(2, 1, n - 1, cols.length).getValues();
@@ -186,6 +224,7 @@ function rows(t) {
     }
   }
   _cache[t] = out;
+  if (cl.tryPut) cacheSave(t, cl.ver, out);
   return out;
 }
 function find(t, id) {
@@ -206,7 +245,7 @@ function insertMany(t, list) {
   if (!list.length) return;
   list.forEach(function (o) { if (COLS[t][0].k === 'id' && !o.id) o.id = newId(); });
   writeBlock(t, sheet(t).getLastRow() + 1, list.map(function (o) { return toRow(t, o); }));
-  delete _cache[t];
+  delete _cache[t]; bump(t);
 }
 function insert(t, o) { insertMany(t, [o]); return o; }
 function updateMany(t, list) {
@@ -219,12 +258,12 @@ function updateMany(t, list) {
     else { flush(); run = [list[i]]; }
   }
   flush();
-  delete _cache[t];
+  delete _cache[t]; bump(t);
 }
 function update(t, o) { updateMany(t, [o]); return o; }
 function removeRows(t, list) {
   list.slice().sort(function (a, b) { return b._row - a._row; }).forEach(function (o) { sheet(t).deleteRow(o._row); });
-  delete _cache[t];
+  delete _cache[t]; bump(t);
 }
 function logEvent(u, action, detail) {
   try { insert('Log', { ts: now(), user: u ? u.username : '-', action: action, detail: clip(detail, 500) }); } catch (e) {}
@@ -243,6 +282,7 @@ function publicConfig() {
     schoolName: s.schoolName, academicYear: s.academicYear, loginHelp: s.loginHelp,
     classes: S(s.classes).split(',').map(S).filter(Boolean),
     sections: S(s.sections).split(',').map(S).filter(Boolean),
+    primaryClasses: S(s.primaryClasses).split(',').map(S).filter(Boolean),
     version: VERSION
   };
 }
@@ -267,6 +307,7 @@ function setup() {
   else { _ss = SpreadsheetApp.create('VVM LMS Data'); props.setProperty('SSID', _ss.getId()); }
   _cache = {};
   Object.keys(SCHEMA).forEach(ensureSheet);
+  Object.keys(SCHEMA).forEach(bump);
   var first = _ss.getSheetByName('Sheet1');
   if (first && _ss.getSheets().length > 1) { try { _ss.deleteSheet(first); } catch (e) {} }
   if (!props.getProperty('SECRET')) props.setProperty('SECRET', Utilities.getUuid() + Utilities.getUuid() + Utilities.getUuid());
@@ -276,6 +317,8 @@ function setup() {
   var add = [];
   Object.keys(DEFAULT_SETTINGS).forEach(function (k) { if (!have[k]) add.push({ key: k, value: DEFAULT_SETTINGS[k] }); });
   insertMany('Settings', add);
+  var oldCls = rows('Settings').filter(function (r) { return r.key === 'classes' && r.value === '6,7,8,9,10'; })[0];
+  if (oldCls) { oldCls.value = DEFAULT_SETTINGS.classes; update('Settings', oldCls); }   // v1 -> v2: add Primary classes 1-5
 
   var msg = 'Sheet: ' + _ss.getUrl();
   var hasAdmin = rows('Users').some(function (u) { return u.role === 'admin'; });
@@ -338,9 +381,19 @@ function authUser(token) {
   if (S(u.pass).slice(0, 8) !== p.p) throw new ApiError('Password changed. Please sign in again', 'auth');
   return u;
 }
+var _primary = null;
+function primarySet() {
+  if (_primary) return _primary;
+  _primary = {};
+  S(settings().primaryClasses).split(',').forEach(function (x) { x = S(x); if (x) _primary[x] = 1; });
+  return _primary;
+}
+function compOf(cls) { return primarySet()[S(cls)] ? 'primary' : 'secondary'; }
+function inComp(cls, comp) { return !comp || cls === 'ALL' || compOf(cls) === comp; }
 function pubUser(u) {
   return { id: u.id, role: u.role, username: u.username, name: u.name, cls: u.cls, section: u.section,
-           roll: u.roll, phone: u.phone, active: u.active, mustChange: u.mustChange, lastLogin: u.lastLogin };
+           roll: u.roll, phone: u.phone, guardian: u.guardian || '', comp: u.role === 'student' ? compOf(u.cls) : '',
+           active: u.active, mustChange: u.mustChange, lastLogin: u.lastLogin };
 }
 
 function createUserRecord(d, password, mustChange) {
@@ -357,7 +410,7 @@ function createUserRecord(d, password, mustChange) {
   if (!/^[a-z0-9._@-]{3,40}$/.test(username)) throw new ApiError('Username: 3-40 letters/digits (. _ - @ allowed)', 'bad');
   if (rows('Users').some(function (x) { return x.username === username; })) throw new ApiError('Username already exists: ' + username, 'dup');
   var u = { id: newId(), role: role, username: username, name: name, cls: role === 'student' ? cls : '', section: role === 'student' ? section : '',
-            roll: roll, phone: clip(d.phone, 20), active: true, createdAt: now(), lastLogin: '' };
+            roll: roll, phone: clip(d.phone, 20), guardian: clip(d.guardian, 80), active: true, createdAt: now(), lastLogin: '' };
   setPassword(u, password, mustChange !== false);
   insert('Users', u);
   return u;
@@ -388,11 +441,23 @@ def('login', null, false, function (p) {   // no global lock: many students can 
   var token = signToken(u), out = pubUser(u);
   var lock = LockService.getScriptLock();            // "last login" is cosmetic: skip it if the server is busy
   if (lock.tryLock(300)) {
-    try { delete _cache.Users; var fresh = find('Users', u.id); if (fresh) { fresh.lastLogin = now(); update('Users', fresh); out.lastLogin = fresh.lastLogin; } }
-    finally { lock.releaseLock(); }
+    try { out.lastLogin = touchLogin(u); } catch (e) {} finally { lock.releaseLock(); }
   }
   return { token: token, user: out, config: publicConfig() };
 });
+
+/* last-login is written straight into the cell WITHOUT invalidating the Users cache
+   (otherwise 500 morning logins would flush the cache 500 times).  Staff screens read
+   the Users sheet fresh, so they always see it.                                    */
+function colNo(t, k) { for (var i = 0; i < COLS[t].length; i++) if (COLS[t][i].k === k) return i + 1; return 0; }
+function touchLogin(u) {
+  var sh = sheet('Users'), ts = now();
+  if (!u._row || String(sh.getRange(u._row, 1).getValue()) !== u.id) return u.lastLogin;   // row moved: skip
+  var cell = sh.getRange(u._row, colNo('Users', 'lastLogin'));
+  cell.setNumberFormat('@'); cell.setValue(ts);
+  return ts;
+}
+function rowsFresh(t) { delete _cache[t]; var sh = sheet(t), saved = NOCACHE[t]; NOCACHE[t] = 1; try { return rows(t); } finally { if (!saved) delete NOCACHE[t]; delete _cache[t]; } }
 
 /* ---- every signed-in user --------------------------------------- */
 def('me', ALLROLES, false, function (p, u) { return { user: pubUser(u), config: publicConfig() }; });
@@ -453,13 +518,37 @@ function quizStatus(q) {
   if (q.openTill && n > q.openTill) return 'closed';
   return 'open';
 }
-function attendanceSummary(studentId) {
-  var recs = where('Attendance', function (a) { return a.studentId === studentId; });
-  var s = { present: 0, absent: 0, late: 0, total: recs.length, pct: null };
-  recs.forEach(function (r) { if (r.status === 'P') s.present++; else if (r.status === 'A') s.absent++; else if (r.status === 'L') s.late++; });
-  if (s.total) s.pct = Math.round((s.present + s.late) * 1000 / s.total) / 10;
-  return s;
+function emptyAtt() { return { s: { present: 0, absent: 0, late: 0, total: 0, pct: null }, r: [] }; }
+function buildAttIndex() {
+  var idx = {};
+  rows('Users').forEach(function (x) { if (x.role === 'student') idx[x.id] = emptyAtt(); });
+  var recs = rows('Attendance').slice().sort(function (a, b) { return a.date < b.date ? 1 : -1; });
+  recs.forEach(function (r) {
+    var e = idx[r.studentId]; if (!e) return;
+    var sm = e.s; sm.total++;
+    if (r.status === 'P') sm.present++; else if (r.status === 'A') sm.absent++; else if (r.status === 'L') sm.late++;
+    if (e.r.length < 120) e.r.push({ date: r.date, status: r.status });
+  });
+  Object.keys(idx).forEach(function (k) { var sm = idx[k].s; if (sm.total) sm.pct = Math.round((sm.present + sm.late) * 1000 / sm.total) / 10; });
+  return idx;
 }
+/* Per-student attendance is cached (built for everybody in one pass), because the full
+   Attendance sheet grows large (students x school days).                              */
+function attFor(studentId) {
+  var c, ver, key;
+  try { c = CacheService.getScriptCache(); ver = tver('Attendance'); key = 'a_' + ver + '_' + studentId; var hit = c.get(key); if (hit) return JSON.parse(hit); } catch (e) { c = null; }
+  var idx = buildAttIndex();
+  if (c) {
+    try {
+      var put = {}, n = 0;
+      Object.keys(idx).forEach(function (k) { put['a_' + ver + '_' + k] = JSON.stringify(idx[k]); n++; if (n % 80 === 0) { c.putAll(put, CACHE_TTL); put = {}; } });
+      c.putAll(put, CACHE_TTL);
+    } catch (e) {}
+  }
+  return idx[studentId] || emptyAtt();
+}
+function attendanceSummary(studentId) { return attFor(studentId).s; }
+
 function mySubs(u) {
   var m = {};
   where('Submissions', function (s) { return s.studentId === u.id; }).forEach(function (s) { m[s.assignmentId] = s; });
@@ -490,6 +579,7 @@ def('s.dashboard', STUDENT, false, function (p, u) {
     quizzes: quizzes.slice(0, 5).map(function (q) { return { id: q.id, title: q.title, subject: q.subject, minutes: q.minutes, openTill: q.openTill }; }),
     quizCount: quizzes.length,
     attendance: attendanceSummary(u.id),
+    doubts: { answered: where('Doubts', function (d) { return d.studentId === u.id && d.status === 'answered'; }).length },
     today: dayName(),
     timetable: ttFor(u, dayName())
   };
@@ -504,7 +594,7 @@ def('s.assignments', STUDENT, false, function (p, u) {
   var subs = mySubs(u);
   return where('Assignments', function (a) { return a.cls === u.cls; }).map(function (a) {
     var o = clean(a), s = subs[a.id];
-    o.sub = s ? { id: s.id, text: s.text, url: s.url, fileName: s.fileName, submittedAt: s.submittedAt, marks: s.marks, feedback: s.feedback, late: !!(a.due && s.submittedAt.slice(0, 16) > a.due) } : null;
+    o.sub = s ? { id: s.id, text: s.text, url: s.url, fileName: s.fileName, submittedAt: s.submittedAt, marks: s.marks, feedback: s.feedback, scores: s.scores || null, late: !!(a.due && s.submittedAt.slice(0, 16) > a.due) } : null;
     return o;
   });
 });
@@ -518,7 +608,7 @@ def('s.submit', STUDENT, true, function (p, u) {
   var s = where('Submissions', function (x) { return x.assignmentId === a.id && x.studentId === u.id; })[0];
   if (s && s.marks !== null) throw new ApiError('Already graded - cannot change', 'bad');
   if (s) { s.text = text; s.url = url; s.fileName = fileName; s.submittedAt = now(); update('Submissions', s); }
-  else insert('Submissions', { assignmentId: a.id, studentId: u.id, text: text, url: url, fileName: fileName, submittedAt: now(), marks: null, feedback: '', gradedAt: '', gradedBy: '' });
+  else insert('Submissions', { assignmentId: a.id, studentId: u.id, text: text, url: url, fileName: fileName, submittedAt: now(), marks: null, feedback: '', gradedAt: '', gradedBy: '', scores: null });
   return { ok: true, submittedAt: now() };
 });
 
@@ -542,8 +632,27 @@ def('s.quizzes', STUDENT, false, function (p, u) {
     });
 });
 
-function qForStudent(q, order) {
-  return order.map(function (i) { var x = q.questions[i]; return { id: i, t: x.t || 'mcq', q: x.q, o: x.o || [], m: x.m || 1 }; });
+function optPerm(q, i, seed) {                       // per-attempt option order (deterministic from the attempt id)
+  var n = (q.questions[i].o || []).length;
+  return q.shuffle && (q.questions[i].t || 'mcq') === 'mcq' ? seededOrder(n, true, seed + ':' + i) : null;
+}
+function qForStudent(q, order, seed) {
+  return order.map(function (i) {
+    var x = q.questions[i], perm = optPerm(q, i, seed), o = x.o || [];
+    if (perm) o = perm.map(function (k) { return x.o[k]; });
+    var out = { id: i, t: x.t || 'mcq', q: x.q, o: o, m: x.m || 1 };
+    if (x.img) out.img = x.img;
+    return out;
+  });
+}
+function toOriginal(q, ans, seed) {                  // shown option number -> stored (original) option number
+  var out = {};
+  Object.keys(ans).forEach(function (k) {
+    var i = Number(k), perm = optPerm(q, i, seed), v = ans[k];
+    if (perm && v !== '' && v !== null && isFinite(Number(v)) && perm[Number(v)] !== undefined) v = perm[Number(v)];
+    out[k] = v;
+  });
+  return out;
 }
 function seededOrder(n, shuffle, seed) {
   var idx = []; for (var i = 0; i < n; i++) idx.push(i);
@@ -596,7 +705,7 @@ def('s.quizStart', STUDENT, true, function (p, u) {
   return {
     attemptId: running.id, title: q.title, minutes: q.minutes,
     endsAt: q.minutes ? running.startedAt + q.minutes * 60000 : 0, serverNow: nowMs,
-    questions: qForStudent(q, order), saved: running.answers || {}
+    questions: qForStudent(q, order, running.id), saved: {}
   };
 });
 
@@ -610,6 +719,7 @@ def('s.quizSubmit', STUDENT, true, function (p, u) {
   var ans = (p.answers && typeof p.answers === 'object') ? p.answers : {};
   var clean = {};
   Object.keys(ans).forEach(function (k) { if (/^\d+$/.test(k) && Number(k) < (q.questions || []).length) clean[k] = typeof ans[k] === 'string' ? clip(ans[k], 200) : ans[k]; });
+  if (q.shuffle) clean = toOriginal(q, clean, a.id);
   var r = finishAttempt(a, q, clean, late);
   return { score: r.score, total: r.total, late: !!late, canReview: !!q.showAnswers, attemptId: a.id };
 });
@@ -621,25 +731,13 @@ def('s.quizReview', STUDENT, false, function (p, u) {
   if (!q || !q.showAnswers) throw new ApiError('The teacher has not enabled answer review for this quiz', 'bad');
   return {
     title: q.title, score: a.score, total: a.total,
-    questions: (q.questions || []).map(function (x, i) { return { q: x.q, t: x.t || 'mcq', o: x.o || [], a: x.a, e: x.e || '', m: x.m || 1, yours: (a.answers || {})[i] === undefined ? null : a.answers[i] }; })
+    questions: (q.questions || []).map(function (x, i) { return { q: x.q, t: x.t || 'mcq', o: x.o || [], a: x.a, e: x.e || '', img: x.img || '', m: x.m || 1, yours: (a.answers || {})[i] === undefined ? null : a.answers[i] }; })
   };
 });
 
 def('s.attendance', STUDENT, false, function (p, u) {
-  var recs = where('Attendance', function (a) { return a.studentId === u.id; }).sort(function (a, b) { return a.date < b.date ? 1 : -1; });
-  return { summary: attendanceSummary(u.id), records: recs.slice(0, 120).map(function (r) { return { date: r.date, status: r.status }; }) };
-});
-
-def('s.marks', STUDENT, false, function (p, u) {
-  var recs = where('Marks', function (m) { return m.studentId === u.id; }).sort(function (a, b) { return a.date < b.date ? 1 : -1; });
-  var exams = {}, order = [];
-  recs.forEach(function (m) {
-    if (!exams[m.exam]) { exams[m.exam] = { exam: m.exam, date: m.date, items: [], got: 0, max: 0 }; order.push(m.exam); }
-    var e = exams[m.exam];
-    e.items.push({ subject: m.subject, marks: m.marks, max: m.max });
-    if (m.marks !== null) { e.got += m.marks; e.max += m.max; }
-  });
-  return order.map(function (k) { var e = exams[k]; e.pct = e.max ? Math.round(e.got * 1000 / e.max) / 10 : null; return e; });
+  var e = attFor(u.id);
+  return { summary: e.s, records: e.r };
 });
 
 def('s.timetable', STUDENT, false, function (p, u) { return ttFor(u); });
@@ -656,26 +754,30 @@ function nameMap() { var m = {}; rows('Users').forEach(function (u) { m[u.id] = 
 
 /* ---- stats ------------------------------------------------------- */
 def('stats', STAFF, false, function (p, u) {
-  var users = rows('Users'), students = users.filter(function (x) { return x.role === 'student' && x.active; });
+  var comp = S(p.comp), users = rowsFresh('Users'), allStudents = users.filter(function (x) { return x.role === 'student' && x.active; });
+  var students = allStudents.filter(function (x) { return inComp(x.cls, comp); });
   var byClass = {};
   students.forEach(function (s) { var k = s.cls + (s.section ? '-' + s.section : ''); byClass[k] = (byClass[k] || 0) + 1; });
   var subs = rows('Submissions'), nm = {}, asg = {};
   users.forEach(function (x) { nm[x.id] = x; });
   rows('Assignments').forEach(function (a) { asg[a.id] = a; });
+  subs = subs.filter(function (s) { return !comp || (nm[s.studentId] && inComp(nm[s.studentId].cls, comp)); });
   var pending = subs.filter(function (s) { return s.marks === null; });
   var recent = subs.slice().sort(function (a, b) { return a.submittedAt < b.submittedAt ? 1 : -1; }).slice(0, 8).map(function (s) {
     return { id: s.id, assignmentId: s.assignmentId, student: nm[s.studentId] ? nm[s.studentId].name : '(removed)', cls: nm[s.studentId] ? nm[s.studentId].cls + nm[s.studentId].section : '',
              assignment: asg[s.assignmentId] ? asg[s.assignmentId].title : '(deleted)', at: s.submittedAt, graded: s.marks !== null };
   });
-  var t = today(), todays = rows('Attendance').filter(function (a) { return a.date === t; });
+  var t = today(), todays = rows('Attendance').filter(function (a) { return a.date === t && inComp(a.cls, comp); });
   var n = nowMin();
   return {
+    comp: comp, byComp: { primary: allStudents.filter(function (x) { return compOf(x.cls) === 'primary'; }).length, secondary: allStudents.filter(function (x) { return compOf(x.cls) === 'secondary'; }).length },
+    openDoubts: rows('Doubts').filter(function (d) { return d.status !== 'answered' && inComp(d.cls, comp); }).length,
     students: students.length, teachers: users.filter(function (x) { return x.role === 'teacher' && x.active; }).length,
     byClass: byClass,
-    assignments: rows('Assignments').length, activeAssignments: rows('Assignments').filter(function (a) { return !a.due || a.due >= n; }).length,
+    assignments: rows('Assignments').filter(function (a) { return inComp(a.cls, comp); }).length, activeAssignments: rows('Assignments').filter(function (a) { return inComp(a.cls, comp) && (!a.due || a.due >= n); }).length,
     pendingGrading: pending.length,
-    quizzes: rows('Quizzes').length, openQuizzes: rows('Quizzes').filter(function (q) { return quizStatus(q) === 'open'; }).length,
-    materials: rows('Materials').length,
+    quizzes: rows('Quizzes').filter(function (q) { return inComp(q.cls, comp); }).length, openQuizzes: rows('Quizzes').filter(function (q) { return inComp(q.cls, comp) && quizStatus(q) === 'open'; }).length,
+    materials: rows('Materials').filter(function (m) { return inComp(m.cls, comp); }).length,
     attendanceToday: { marked: todays.length, present: todays.filter(function (a) { return a.status !== 'A'; }).length },
     recent: recent, today: t
   };
@@ -683,16 +785,28 @@ def('stats', STAFF, false, function (p, u) {
 
 /* ---- users ------------------------------------------------------- */
 def('users.list', STAFF, false, function (p, u) {
-  var q = S(p.q).toLowerCase(), role = S(p.role), cls = S(p.cls), sec = S(p.section);
+  var q = S(p.q).toLowerCase(), role = S(p.role), cls = S(p.cls), sec = S(p.section), comp = S(p.comp);
   if (u.role !== 'admin') role = 'student';             // teachers only see students
-  var list = where('Users', function (x) {
+  var list = rowsFresh('Users').filter(function (x) {
     if (role && x.role !== role) return false;
     if (cls && x.cls !== cls) return false;
     if (sec && x.section !== sec) return false;
+    if (comp && x.role === 'student' && compOf(x.cls) !== comp) return false;
+    if (comp && x.role !== 'student') return false;
     if (q && (x.name + ' ' + x.username + ' ' + x.roll).toLowerCase().indexOf(q) < 0) return false;
     return true;
   });
-  list.sort(function (a, b) { return a.role === b.role ? (a.cls === b.cls ? (a.section === b.section ? byRoll(a, b) : a.section.localeCompare(b.section)) : (parseInt(a.cls, 10) || 0) - (parseInt(b.cls, 10) || 0)) : a.role.localeCompare(b.role); });
+  list.sort(function (a, b) {
+    if (a.role !== b.role) return a.role.localeCompare(b.role);
+    var ca = parseInt(a.cls, 10) || 0, cb = parseInt(b.cls, 10) || 0;
+    if (ca !== cb) return ca - cb;
+    if (a.section !== b.section) return a.section.localeCompare(b.section);
+    return byRoll(a, b);
+  });
+  if (p.limit) {                                          // paged: { items, total }
+    var off = Math.max(0, num(p.offset, 0)), lim = Math.min(300, Math.max(1, num(p.limit, 100)));
+    return { items: list.slice(off, off + lim).map(pubUser), total: list.length, offset: off };
+  }
   return list.map(pubUser);
 });
 
@@ -714,6 +828,7 @@ def('users.save', ADMIN, true, function (p, u) {
   }
   if (d.roll !== undefined) x.roll = S(d.roll);
   if (d.phone !== undefined) x.phone = clip(d.phone, 20);
+  if (d.guardian !== undefined) x.guardian = clip(d.guardian, 80);
   if (d.active !== undefined) {
     if (x.id === u.id && !d.active) throw new ApiError('You cannot disable your own account', 'bad');
     x.active = !!d.active;
@@ -740,7 +855,7 @@ def('users.bulk', ADMIN, true, function (p, u) {
       if (taken[un]) throw new ApiError('Username exists: ' + un, 'dup');
       taken[un] = true;
       var pw = randomPassword();
-      var nu = { id: newId() + i, role: 'student', username: un, name: clip(r.name, 80), cls: cls, section: sec, roll: roll, phone: clip(r.phone, 20), active: true, createdAt: now(), lastLogin: '' };
+      var nu = { id: newId() + i, role: 'student', username: un, name: clip(r.name, 80), cls: cls, section: sec, roll: roll, phone: clip(r.phone, 20), guardian: clip(r.guardian, 80), active: true, createdAt: now(), lastLogin: '' };
       setPassword(nu, pw, true);
       records.push(nu);
       made.push({ name: nu.name, cls: cls, section: sec, roll: roll, username: un, password: pw });
@@ -810,6 +925,7 @@ function checkQuestions(qs) {
     if (!text) throw new ApiError('Question ' + (i + 1) + ' is empty', 'bad');
     var o = { t: t, q: text, m: num(q.m, 1) || 1 };
     if (q.e) o.e = clip(q.e, 600);
+    if (q.img) { o.img = clip(q.img, 400); if (!/^https:\/\//i.test(o.img)) throw new ApiError('Question ' + (i + 1) + ': picture link must start with https://', 'bad'); }
     if (t === 'mcq') {
       var opts = (q.o || []).map(function (x) { return clip(x, 300); }).filter(function (x) { return x !== ''; });
       if (opts.length < 2) throw new ApiError('Question ' + (i + 1) + ' needs at least 2 options', 'bad');
@@ -825,7 +941,7 @@ function checkQuestions(qs) {
 }
 var CONTENT = {
   materials:     { t: 'Materials',     fields: ['cls', 'subject', 'title', 'kind', 'url', 'body'], req: ['cls', 'title'], label: 'Material' },
-  assignments:   { t: 'Assignments',   fields: ['cls', 'subject', 'title', 'body', 'due', 'maxMarks', 'url'], req: ['cls', 'title'], label: 'Assignment' },
+  assignments:   { t: 'Assignments',   fields: ['cls', 'subject', 'title', 'body', 'due', 'maxMarks', 'url', 'rubric'], req: ['cls', 'title'], label: 'Assignment' },
   quizzes:       { t: 'Quizzes',       fields: ['cls', 'subject', 'title', 'minutes', 'questions', 'openFrom', 'openTill', 'maxAttempts', 'shuffle', 'showAnswers', 'published'], req: ['cls', 'title'], label: 'Quiz' },
   announcements: { t: 'Announcements', fields: ['cls', 'title', 'body', 'pinned'], req: ['cls', 'title'], label: 'Announcement' },
   timetable:     { t: 'Timetable',     fields: ['cls', 'section', 'day', 'period', 'start', 'end', 'subject', 'teacher'], req: ['cls', 'day', 'period'], label: 'Timetable entry' },
@@ -860,7 +976,13 @@ Object.keys(CONTENT).forEach(function (key) {
       o.minutes = Math.max(0, Math.round(num(o.minutes, 0)));
       o.maxAttempts = Math.max(1, Math.round(num(o.maxAttempts, 1)));
     }
-    if (key === 'assignments') o.maxMarks = num(o.maxMarks, 10);
+    if (key === 'assignments') {
+      o.maxMarks = num(o.maxMarks, 10);
+      var rb = Array.isArray(o.rubric) ? o.rubric : [];
+      rb = rb.map(function (r) { return { c: clip(r.c, 60), m: Math.round(num(r.m, 0) * 100) / 100 }; }).filter(function (r) { return r.c && r.m > 0; }).slice(0, 8);
+      o.rubric = rb.length ? rb : null;
+      if (o.rubric) o.maxMarks = Math.round(rb.reduce(function (t, r) { return t + r.m; }, 0) * 100) / 100;
+    }
     if (key === 'announcements') o.cls = S(o.cls).toUpperCase() === 'ALL' ? 'ALL' : S(o.cls);
     if (key === 'materials') {
       o.kind = ['note', 'pdf', 'video', 'link', 'file'].indexOf(o.kind) >= 0 ? o.kind : 'link';
@@ -894,7 +1016,7 @@ def('submissions.list', STAFF, false, function (p, u) {
     students: studentsOf(a.cls, '', true).map(function (st) {
       var s = subs[st.id];
       return { id: st.id, name: st.name, section: st.section, roll: st.roll,
-               sub: s ? { id: s.id, text: s.text, url: s.url, fileName: s.fileName, submittedAt: s.submittedAt, marks: s.marks, feedback: s.feedback, late: !!(a.due && s.submittedAt.slice(0, 16) > a.due) } : null };
+               sub: s ? { id: s.id, text: s.text, url: s.url, fileName: s.fileName, submittedAt: s.submittedAt, marks: s.marks, feedback: s.feedback, scores: s.scores || null, late: !!(a.due && s.submittedAt.slice(0, 16) > a.due) } : null };
     })
   };
 });
@@ -904,6 +1026,16 @@ def('submissions.grade', STAFF, true, function (p, u) {
   var a = find('Assignments', s.assignmentId);
   var m = p.marks === '' || p.marks === null || p.marks === undefined ? null : Number(p.marks);
   if (m !== null && (!isFinite(m) || m < 0 || (a && m > a.maxMarks))) throw new ApiError('Marks must be between 0 and ' + (a ? a.maxMarks : 0), 'bad');
+  var sc = null;
+  if (a && a.rubric && a.rubric.length && Array.isArray(p.scores)) {
+    sc = a.rubric.map(function (r, i) {
+      var v = p.scores[i]; if (v === '' || v === null || v === undefined) return null;
+      v = Number(v); if (!isFinite(v) || v < 0 || v > r.m) throw new ApiError('"' + r.c + '" must be between 0 and ' + r.m, 'bad');
+      return v;
+    });
+    if (sc.some(function (v) { return v !== null; })) m = Math.round(sc.reduce(function (t, v) { return t + (v || 0); }, 0) * 100) / 100; else { sc = null; }
+  }
+  s.scores = sc;
   s.marks = m; s.feedback = clip(p.feedback, 1000); s.gradedAt = m === null ? '' : now(); s.gradedBy = m === null ? '' : u.id;
   update('Submissions', s);
   return { ok: true };
@@ -1015,3 +1147,272 @@ def('settings.save', ADMIN, true, function (p, u) {
   return settings();
 });
 def('log.list', ADMIN, false, function () { return rows('Log').slice(-100).reverse().map(clean); });
+
+
+/* ================================================================== */
+/*  QUESTION BANK  (staff)                                              */
+/* ================================================================== */
+var LEVELS = ['easy', 'medium', 'hard'];
+function bankItem(q) { var c = clean(q); return c; }
+function bankFilter(p) {
+  var cls = S(p.cls), subject = S(p.subject).toLowerCase(), level = S(p.level), text = S(p.q).toLowerCase();
+  var chapters = Array.isArray(p.chapters) ? p.chapters.map(S) : (S(p.chapter) ? [S(p.chapter)] : []);
+  return where('QBank', function (x) {
+    if (cls && x.cls !== cls) return false;
+    if (subject && x.subject.toLowerCase() !== subject) return false;
+    if (level && x.level !== level) return false;
+    if (chapters.length && chapters.indexOf(x.chapter) < 0) return false;
+    if (text && (x.q + ' ' + x.chapter).toLowerCase().indexOf(text) < 0) return false;
+    return true;
+  });
+}
+def('qbank.list', STAFF, false, function (p, u) {
+  var list = bankFilter(p).sort(function (a, b) { return a.createdAt < b.createdAt ? 1 : -1; });
+  var chapters = {}; bankFilter({ cls: p.cls, subject: p.subject }).forEach(function (x) { if (x.chapter) chapters[x.chapter] = (chapters[x.chapter] || 0) + 1; });
+  var off = Math.max(0, num(p.offset, 0)), lim = Math.min(200, Math.max(1, num(p.limit, 50)));
+  return { items: list.slice(off, off + lim).map(bankItem), total: list.length, chapters: chapters };
+});
+def('qbank.save', STAFF, true, function (p, u) {
+  var items = Array.isArray(p.items) ? p.items : (p.item ? [p.item] : []);
+  if (!items.length) throw new ApiError('Nothing to save', 'bad');
+  if (items.length > 100) throw new ApiError('Maximum 100 questions per request', 'bad');
+  var add = [], upd = [], t = now();
+  items.forEach(function (d, i) {
+    var cls = S(d.cls), subject = clip(d.subject, 60);
+    if (!cls) throw new ApiError('Question ' + (i + 1) + ': class is required', 'bad');
+    if (!subject) throw new ApiError('Question ' + (i + 1) + ': subject is required', 'bad');
+    var q = checkQuestions([d])[0];
+    var rec = { cls: cls, subject: subject, chapter: clip(d.chapter, 80), level: LEVELS.indexOf(d.level) >= 0 ? d.level : 'medium',
+                t: q.t, q: q.q, o: q.o || null, a: q.a, e: q.e || '', m: q.m, img: q.img || '' };
+    var ex = d.id ? find('QBank', S(d.id)) : null;
+    if (ex) { Object.keys(rec).forEach(function (k) { ex[k] = rec[k]; }); upd.push(ex); }
+    else { rec.id = newId() + i; rec.createdBy = u.id; rec.createdAt = t; add.push(rec); }
+  });
+  updateMany('QBank', upd); insertMany('QBank', add);
+  logEvent(u, 'qbank.save', add.length + ' new, ' + upd.length + ' updated');
+  return { added: add.length, updated: upd.length };
+});
+def('qbank.del', STAFF, true, function (p, u) {
+  var ids = {}; (Array.isArray(p.ids) ? p.ids : [p.id]).forEach(function (x) { ids[S(x)] = 1; });
+  var gone = where('QBank', function (x) { return ids[x.id]; });
+  removeRows('QBank', gone);
+  logEvent(u, 'qbank.delete', gone.length + ' questions');
+  return { deleted: gone.length };
+});
+/* pick random (or chosen) questions to drop into a quiz; questions are COPIED, so later edits to the bank never change a published quiz */
+def('qbank.pick', STAFF, false, function (p, u) {
+  var list = bankFilter(p), count = Math.min(100, Math.max(1, num(p.count, 10)));
+  if (Array.isArray(p.ids) && p.ids.length) { var want = {}; p.ids.forEach(function (x) { want[S(x)] = 1; }); list = list.filter(function (x) { return want[x.id]; }); }
+  else {
+    for (var i = list.length - 1; i > 0; i--) { var j = Math.floor(Math.random() * (i + 1)), t = list[i]; list[i] = list[j]; list[j] = t; }
+    list = list.slice(0, count);
+  }
+  return list.map(function (x) { var q = { t: x.t, q: x.q, m: x.m }; if (x.t === 'mcq') q.o = x.o; q.a = x.a; if (x.e) q.e = x.e; if (x.img) q.img = x.img; return q; });
+});
+
+/* ================================================================== */
+/*  DOUBTS  (student asks, teacher answers; private to the student)     */
+/* ================================================================== */
+def('s.doubts', STUDENT, false, function (p, u) {
+  return where('Doubts', function (d) { return d.studentId === u.id; }).sort(function (a, b) { return a.createdAt < b.createdAt ? 1 : -1; }).slice(0, 60).map(function (d) {
+    return { id: d.id, subject: d.subject, title: d.title, body: d.body, createdAt: d.createdAt, status: d.status, answer: d.answer, answeredAt: d.answeredAt };
+  });
+});
+def('s.doubtAsk', STUDENT, true, function (p, u) {
+  var title = clip(need(p.title, 'Write your question'), 120), body = clip(p.body, 1500);
+  var open = where('Doubts', function (d) { return d.studentId === u.id && d.status !== 'answered'; });
+  if (open.length >= 5) throw new ApiError('You already have 5 unanswered questions. Please wait for your teacher to reply.', 'bad');
+  insert('Doubts', { cls: u.cls, subject: clip(p.subject, 60), studentId: u.id, title: title, body: body, createdAt: now(), status: 'open', answer: '', answeredBy: '', answeredAt: '' });
+  return { ok: true };
+});
+def('doubts.list', STAFF, false, function (p, u) {
+  var cls = S(p.cls), st = S(p.status), comp = S(p.comp), nm = nameMap();
+  return where('Doubts', function (d) { return (!cls || d.cls === cls) && (!st || d.status === st) && inComp(d.cls, comp); })
+    .sort(function (a, b) { return a.createdAt < b.createdAt ? 1 : -1; }).slice(0, 150).map(function (d) {
+      var x = nm[d.studentId]; var c = clean(d);
+      c.student = x ? x.name : '(removed)'; c.section = x ? x.section : ''; c.roll = x ? x.roll : '';
+      return c;
+    });
+});
+def('doubts.answer', STAFF, true, function (p, u) {
+  var d = find('Doubts', S(p.id));
+  if (!d) throw new ApiError('Question not found', 'bad');
+  var ans = clip(need(p.answer, 'Write an answer'), 3000);
+  d.answer = ans; d.status = 'answered'; d.answeredBy = u.name; d.answeredAt = now();
+  update('Doubts', d);
+  return { ok: true };
+});
+def('doubts.del', STAFF, true, function (p, u) {
+  var d = find('Doubts', S(p.id));
+  if (!d) throw new ApiError('Question not found', 'bad');
+  removeRows('Doubts', [d]);
+  return { ok: true };
+});
+
+/* ================================================================== */
+/*  REPORTS, ANALYTICS, EXPORTS                                         */
+/* ================================================================== */
+function pct(got, max) { return max ? Math.round(got * 1000 / max) / 10 : null; }
+function marksFor(studentId) {
+  var recs = where('Marks', function (m) { return m.studentId === studentId; }).sort(function (a, b) { return a.date < b.date ? 1 : -1; });
+  var exams = {}, order = [];
+  recs.forEach(function (m) {
+    if (!exams[m.exam]) { exams[m.exam] = { exam: m.exam, date: m.date, items: [], got: 0, max: 0 }; order.push(m.exam); }
+    var e = exams[m.exam];
+    e.items.push({ subject: m.subject, marks: m.marks, max: m.max });
+    if (m.marks !== null) { e.got += m.marks; e.max += m.max; }
+  });
+  return order.map(function (k) { var e = exams[k]; e.pct = pct(e.got, e.max); return e; });
+}
+function studentReport(x) {
+  var st = settings(), n = nowMin();
+  var asg = where('Assignments', function (a) { return a.cls === x.cls; }), subs = {};
+  where('Submissions', function (s) { return s.studentId === x.id; }).forEach(function (s) { subs[s.assignmentId] = s; });
+  var qz = {}; rows('Quizzes').forEach(function (q) { qz[q.id] = q; });
+  var best = {};
+  where('Attempts', function (a) { return a.studentId === x.id && a.status !== 'started'; }).forEach(function (a) { if (!best[a.quizId] || a.score > best[a.quizId].score) best[a.quizId] = a; });
+  var exams = marksFor(x.id), subj = {};
+  exams.forEach(function (e) { e.items.forEach(function (i) { if (i.marks === null) return; var k = subj[i.subject] = subj[i.subject] || { subject: i.subject, got: 0, max: 0 }; k.got += i.marks; k.max += i.max; }); });
+  return {
+    school: st.schoolName, year: st.academicYear, generated: now(), user: pubUser(x), attendance: attendanceSummary(x.id), exams: exams,
+    subjects: Object.keys(subj).sort().map(function (k) { return { subject: k, got: subj[k].got, max: subj[k].max, pct: pct(subj[k].got, subj[k].max) }; }),
+    assignments: asg.sort(function (a, b) { return (a.due || '9') < (b.due || '9') ? -1 : 1; }).map(function (a) {
+      var s = subs[a.id];
+      return { title: a.title, subject: a.subject, due: a.due, max: a.maxMarks, marks: s ? s.marks : null, feedback: s ? s.feedback : '',
+               status: s ? (s.marks !== null ? 'graded' : 'submitted') : (a.due && a.due < n ? 'missing' : 'pending') };
+    }),
+    quizzes: Object.keys(best).map(function (k) { var a = best[k]; return { title: qz[k] ? qz[k].title : '(deleted)', score: a.score, total: a.total }; })
+  };
+}
+def('s.report', STUDENT, false, function (p, u) { return studentReport(u); });
+def('s.marks', STUDENT, false, function (p, u) { return marksFor(u.id); });
+def('report.student', STAFF, false, function (p, u) {
+  var x = find('Users', S(p.id));
+  if (!x || x.role !== 'student') throw new ApiError('Student not found', 'bad');
+  return studentReport(x);
+});
+
+/* one pass over the tables -> a summary row per student (used by class report, at-risk list and CSV) */
+function classRows(students) {
+  var ids = {}; students.forEach(function (s) { ids[s.id] = 1; });
+  var n = nowMin(), marks = {}, subs = {}, att = {}, quiz = {}, qmax = {};
+  rows('Marks').forEach(function (m) { if (ids[m.studentId] && m.marks !== null) { var k = marks[m.studentId] = marks[m.studentId] || { g: 0, m: 0 }; k.g += m.marks; k.m += m.max; } });
+  rows('Submissions').forEach(function (s) { if (ids[s.studentId]) (subs[s.studentId] = subs[s.studentId] || {})[s.assignmentId] = s; });
+  rows('Attempts').forEach(function (a) {
+    if (!ids[a.studentId] || a.status === 'started' || !a.total) return;
+    var key = a.studentId + '|' + a.quizId, v = a.score / a.total;
+    if (!(key in qmax) || v > qmax[key]) qmax[key] = v;
+  });
+  Object.keys(qmax).forEach(function (k) { var sid = k.split('|')[0], q = quiz[sid] = quiz[sid] || { t: 0, c: 0 }; q.t += qmax[k]; q.c++; });
+  var asgByCls = {};
+  rows('Assignments').forEach(function (a) { (asgByCls[a.cls] = asgByCls[a.cls] || []).push(a); });
+  var avoid = {};
+  return students.map(function (s) {
+    var e = attFor(s.id), asg = asgByCls[s.cls] || [], mine = subs[s.id] || {}, done = 0, missing = 0;
+    asg.forEach(function (a) { if (mine[a.id]) done++; else if (a.due && a.due < n) missing++; });
+    var mk = marks[s.id], qz = quiz[s.id];
+    var r = { id: s.id, name: s.name, cls: s.cls, section: s.section, roll: s.roll, guardian: s.guardian || '', phone: s.phone,
+              attPct: e.s.total >= 1 ? e.s.pct : null, attDays: e.s.total, marksPct: mk ? pct(mk.g, mk.m) : null,
+              asgTotal: asg.length, asgDone: done, asgMissing: missing, quizAvg: qz ? Math.round(qz.t * 1000 / qz.c) / 10 : null, lastLogin: s.lastLogin || '' };
+    var why = [];
+    if (r.attPct !== null && r.attDays >= 5 && r.attPct < 75) why.push('Attendance ' + r.attPct + '%');
+    if (r.marksPct !== null && r.marksPct < 40) why.push('Marks ' + r.marksPct + '%');
+    if (missing >= 3) why.push(missing + ' tasks not submitted');
+    r.risk = why;
+    return r;
+  });
+}
+function scopeStudents(p) {
+  var cls = S(p.cls), sec = S(p.section), comp = S(p.comp);
+  return rowsFresh('Users').filter(function (x) { return x.role === 'student' && x.active && (!cls || x.cls === cls) && (!sec || x.section === sec) && inComp(x.cls, comp); }).sort(function (a, b) {
+    var ca = parseInt(a.cls, 10) || 0, cb = parseInt(b.cls, 10) || 0;
+    if (ca !== cb) return ca - cb; if (a.section !== b.section) return a.section.localeCompare(b.section); return byRoll(a, b);
+  });
+}
+def('report.class', STAFF, false, function (p, u) {
+  var st = scopeStudents(p);
+  if (st.length > 600) throw new ApiError('Choose a class first', 'bad');
+  return { rows: classRows(st) };
+});
+
+def('analytics.overview', STAFF, false, function (p, u) {
+  var st = scopeStudents(p), ids = {}; st.forEach(function (s) { ids[s.id] = s; });
+  var out = { students: st.length };
+  // attendance trend (last 14 marked days)
+  var days = {};
+  rows('Attendance').forEach(function (a) { if (!ids[a.studentId]) return; var d = days[a.date] = days[a.date] || { date: a.date, present: 0, total: 0 }; d.total++; if (a.status !== 'A') d.present++; });
+  out.attendanceTrend = Object.keys(days).sort().slice(-14).map(function (k) { var d = days[k]; return { date: k, pct: pct(d.present, d.total), total: d.total }; });
+  // subject averages
+  var sub = {};
+  rows('Marks').forEach(function (m) { if (!ids[m.studentId] || m.marks === null) return; var k = sub[m.subject] = sub[m.subject] || { subject: m.subject, g: 0, m: 0 }; k.g += m.marks; k.m += m.max; });
+  out.subjectAvg = Object.keys(sub).map(function (k) { return { subject: k, pct: pct(sub[k].g, sub[k].m) }; }).sort(function (a, b) { return b.pct - a.pct; }).slice(0, 12);
+  // assignment submission rates (recent 8)
+  var cnt = {}; st.forEach(function (s) { cnt[s.cls] = (cnt[s.cls] || 0) + 1; });
+  var cls = S(p.cls), comp = S(p.comp);
+  var asg = rows('Assignments').filter(function (a) { return cnt[a.cls] && (!cls || a.cls === cls); }).sort(function (a, b) { return a.createdAt < b.createdAt ? 1 : -1; }).slice(0, 8);
+  var subCount = {};
+  rows('Submissions').forEach(function (s) { if (ids[s.studentId]) subCount[s.assignmentId] = (subCount[s.assignmentId] || 0) + 1; });
+  out.assignmentRate = asg.map(function (a) { return { title: a.title, cls: a.cls, done: subCount[a.id] || 0, total: cnt[a.cls], pct: pct(subCount[a.id] || 0, cnt[a.cls]) }; }).reverse();
+  // quiz averages (recent 8)
+  var qs = rows('Quizzes').filter(function (q) { return cnt[q.cls] && (!cls || q.cls === cls); }).sort(function (a, b) { return a.createdAt < b.createdAt ? 1 : -1; }).slice(0, 8);
+  var agg = {};
+  rows('Attempts').forEach(function (a) { if (!ids[a.studentId] || a.status === 'started' || !a.total) return; var k = agg[a.quizId] = agg[a.quizId] || { s: 0, t: 0, n: 0 }; k.s += a.score; k.t += a.total; k.n++; });
+  out.quizAvg = qs.map(function (q) { var k = agg[q.id]; return { title: q.title, cls: q.cls, attempts: k ? k.n : 0, pct: k ? pct(k.s, k.t) : null }; }).reverse();
+  // at-risk + engagement
+  var cr = classRows(st);
+  var risk = cr.filter(function (r) { return r.risk.length; }).sort(function (a, b) { return b.risk.length - a.risk.length; });
+  out.atRiskCount = risk.length; out.atRisk = risk.slice(0, 40);
+  var t = today(), wk = Utilities.formatDate(new Date(Date.now() - 6 * 86400000), tz(), 'yyyy-MM-dd');
+  out.loginsToday = st.filter(function (s) { return S(s.lastLogin).slice(0, 10) === t; }).length;
+  out.logins7d = st.filter(function (s) { return S(s.lastLogin).slice(0, 10) >= wk; }).length;
+  var never = st.filter(function (s) { return !s.lastLogin; });
+  out.neverLoggedIn = never.length; out.neverList = never.slice(0, 30).map(function (s) { return { id: s.id, name: s.name, cls: s.cls, section: s.section, roll: s.roll }; });
+  return out;
+});
+
+/* ---- CSV export ---------------------------------------------------- */
+function csvCell(v) {
+  var s = v === null || v === undefined ? '' : String(v);
+  if (/^[=+\-@\t\r]/.test(s) && isNaN(Number(s))) s = "'" + s;                 // spreadsheet formula-injection guard
+  return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+}
+function toCsv(head, list) { return [head].concat(list).map(function (r) { return r.map(csvCell).join(','); }).join('\r\n') + '\r\n'; }
+def('export.csv', STAFF, false, function (p, u) {
+  var kind = S(p.kind), cls = S(p.cls), sec = S(p.section), stamp = today();
+  if (kind === 'students') {
+    var st = scopeStudents(p);
+    return { filename: 'students-' + (cls || 'all') + '-' + stamp + '.csv', csv: toCsv(['Class', 'Section', 'Roll', 'Name', 'Username', 'Guardian', 'Phone', 'Last login'],
+      st.map(function (s) { return [s.cls, s.section, s.roll, s.name, s.username, s.guardian || '', s.phone, s.lastLogin]; })) };
+  }
+  if (kind === 'classReport') {
+    var cr = classRows(scopeStudents(p));
+    return { filename: 'class-report-' + (cls || 'all') + '-' + stamp + '.csv', csv: toCsv(['Class', 'Section', 'Roll', 'Name', 'Attendance %', 'Days marked', 'Marks %', 'Tasks done', 'Tasks total', 'Tasks missing', 'Quiz avg %', 'Needs attention'],
+      cr.map(function (r) { return [r.cls, r.section, r.roll, r.name, r.attPct, r.attDays, r.marksPct, r.asgDone, r.asgTotal, r.asgMissing, r.quizAvg, r.risk.join('; ')]; })) };
+  }
+  if (kind === 'marks') {
+    var ids = {}; scopeStudents(p).forEach(function (s) { ids[s.id] = s; });
+    var ex = S(p.exam), sj = S(p.subject);
+    var list = rows('Marks').filter(function (m) { return ids[m.studentId] && (!ex || m.exam === ex) && (!sj || m.subject === sj); }).map(function (m) { var s = ids[m.studentId]; return [s.cls, s.section, s.roll, s.name, m.exam, m.subject, m.marks, m.max, m.date]; });
+    return { filename: 'marks-' + (cls || 'all') + '-' + stamp + '.csv', csv: toCsv(['Class', 'Section', 'Roll', 'Name', 'Exam', 'Subject', 'Marks', 'Max', 'Date'], list) };
+  }
+  if (kind === 'attendance') {
+    var c2 = need(cls, 'Choose a class'), from = S(p.from) || '0000-00-00', to = S(p.to) || '9999-99-99';
+    var stu = scopeStudents(p), rep = {}; stu.forEach(function (s) { rep[s.id] = { P: 0, A: 0, L: 0 }; });
+    rows('Attendance').forEach(function (a) { if (rep[a.studentId] && a.date >= from && a.date <= to) rep[a.studentId][a.status]++; });
+    return { filename: 'attendance-' + c2 + (sec || '') + '-' + stamp + '.csv', csv: toCsv(['Class', 'Section', 'Roll', 'Name', 'Present', 'Absent', 'Late', 'Attendance %'],
+      stu.map(function (s) { var r = rep[s.id], t = r.P + r.A + r.L; return [s.cls, s.section, s.roll, s.name, r.P, r.A, r.L, t ? pct(r.P + r.L, t) : '']; })) };
+  }
+  if (kind === 'quiz') {
+    var q = find('Quizzes', S(p.quizId)); if (!q) throw new ApiError('Quiz not found', 'bad');
+    var nm = nameMap();
+    var at = where('Attempts', function (a) { return a.quizId === q.id && a.status !== 'started'; }).map(function (a) { var s = nm[a.studentId] || {}; return [s.cls, s.section, s.roll, s.name, a.score, a.total, a.status]; });
+    return { filename: 'quiz-' + stamp + '.csv', csv: toCsv(['Class', 'Section', 'Roll', 'Name', 'Score', 'Out of', 'Status'], at) };
+  }
+  if (kind === 'assignment') {
+    var a2 = find('Assignments', S(p.assignmentId)); if (!a2) throw new ApiError('Assignment not found', 'bad');
+    var sb = {}; where('Submissions', function (s) { return s.assignmentId === a2.id; }).forEach(function (s) { sb[s.studentId] = s; });
+    return { filename: 'assignment-' + stamp + '.csv', csv: toCsv(['Class', 'Section', 'Roll', 'Name', 'Status', 'Submitted at', 'Marks', 'Out of', 'Feedback'],
+      studentsOf(a2.cls, '', true).map(function (s) { var x = sb[s.id]; return [s.cls, s.section, s.roll, s.name, x ? (x.marks !== null ? 'graded' : 'submitted') : 'not submitted', x ? x.submittedAt : '', x ? x.marks : '', a2.maxMarks, x ? x.feedback : '']; })) };
+  }
+  throw new ApiError('Unknown export', 'bad');
+});

@@ -13,7 +13,7 @@ m.run('setup');
 const adminPw = m.logs.join('\n').match(/password: (\S+)/)[1];
 t('setup creates admin password', () => assert.ok(adminPw.length >= 10));
 t('setup is idempotent', () => { m.run('setup'); assert.ok(/Admin already exists/.test(m.logs[m.logs.length - 1])); });
-t('config is public', () => { const d = ok(m.call({ action: 'config' })); assert.strictEqual(d.classes.length, 5); });
+t('config is public', () => { const d = ok(m.call({ action: 'config' })); assert.strictEqual(d.classes.length, 10); assert.deepStrictEqual(d.primaryClasses, ['1','2','3','4','5']); });
 t('API needs auth', () => bad(m.call({ action: 'stats' }), 'auth'));
 t('unknown action', () => bad(m.call({ action: 'nope' }), 'bad'));
 t('bad json', () => bad(m.rawPost('{{{'), 'bad'));

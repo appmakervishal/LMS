@@ -44,3 +44,10 @@
 .csv { font: 13px/1.5 ui-monospace, Menlo, Consolas, monospace; }
 .sub-box { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; margin: 8px 0; }
 .tt-day { margin-top: 14px; font: 700 15px var(--serif); }
+
+/* v2: insights + bank */
+.hbars .hb { display: flex; align-items: center; margin: 7px 0; }
+.hbars .hb-l { flex: 0 0 34%; font-size: 13px; padding-right: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hbars .hb-t { flex: 1; height: 12px; background: var(--soft); border-radius: 99px; overflow: hidden; }
+.hbars .hb-f { height: 100%; border-radius: 99px; min-width: 2px; }
+.hbars .hb-v { flex: 0 0 62px; text-align: right; font-size: 13px; font-weight: 700; }

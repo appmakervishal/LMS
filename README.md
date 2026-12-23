@@ -1,6 +1,8 @@
 # School LMS
 
-Learning management system for a school's secondary classes.
+Learning management system for a school's Primary (1-5) and Secondary (6-10) classes - version 2.0.
+
+Highlights: Junior look for Primary, question bank, shuffled quizzes, rubric grading, Ask a teacher, printable progress reports, insights + CSV exports, laptop layout, server-side caching for 100-500 students.
 
 | Folder | What | Where it runs |
 |---|---|---|

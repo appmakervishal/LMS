@@ -64,7 +64,7 @@ with sync_playwright() as p:
 
     page.click('.tab[data-r=tasks]'); page.wait_for_selector('.seg')
     page.screenshot(path=f'{OUT}/s05-tasks.png')
-    check('tasks: todo tab has 2', 'To do (2)' in page.inner_text('.seg'))
+    check('tasks: todo tab has 3', 'To do (3)' in page.inner_text('.seg'))
     page.click('#main .item >> nth=0'); page.wait_for_selector('.sheet textarea')
     page.fill('.sheet textarea', 'My answer: 1) 6 2) 4 ...')
     page.screenshot(path=f'{OUT}/s06-task-detail.png')
@@ -92,9 +92,11 @@ with sync_playwright() as p:
         else:
             opts = [o.inner_text() for o in page.query_selector_all('.opt')]
             pick = 0
+            qtext = page.inner_text('.q-text')
+            right = {'HCF': '6', 'irrational': 'sqrt(2)', 'sqrt(49)': '7', 'composite': 'Primes'}
+            want = [v for k, v in right.items() if k in qtext][0]
             for j, o in enumerate(opts):
-                t = o.split('\n')[-1].strip()
-                if t in ('6', 'sqrt(2)', '7', 'Primes'): pick = j
+                if o.split('\n')[-1].strip() == want: pick = j
             page.click(f'.opt >> nth={pick}')
         answered += 1
         page.click('.quiz-bottom .btn.primary')

@@ -1,6 +1,6 @@
 # School LMS - Setup Guide
 
-A complete learning management system for your secondary classes.
+A complete learning management system for your **Primary (classes 1-5)** and **Secondary (classes 6-10)** compartments. This is **version 2.0**.
 
 | Part | What it is | Who uses it | Where it lives |
 |---|---|---|---|
@@ -15,6 +15,16 @@ Students and staff sign in with a **username + password**. Students never see an
 - **Students:** lessons (notes, PDFs, videos, links), homework with photo/PDF upload, timed quizzes with instant score and answer review, notice board, attendance %, exam results, timetable.
 - **Teachers:** add lessons, set homework and grade it with feedback, build quizzes (or paste them from your `questions.txt` / `answers.txt`), post notices, mark attendance, enter marks, see reports.
 - **Admin (extra):** create and manage students and staff (bulk paste from Excel), reset passwords, subjects, timetable, school settings, activity log.
+
+**New in version 2**
+
+- **Primary and Secondary compartments.** Classes 1-5 get a friendly *Junior* look on the student website (bigger buttons, colourful subject icons, "Hello, Meena!", stars after a quiz, a **Read aloud** button on quiz questions, picture questions). Classes 6-10 keep the standard look. Which classes count as Primary is a setting (**More -> School settings**). Staff can filter every screen by *All / Primary / Secondary*.
+- **Question bank:** save questions once (by class, subject, chapter, difficulty), then build a quiz by ticking questions or adding "10 random from Chapter 3". Quizzes can now shuffle the **answer options** as well as the question order, and questions can carry a picture.
+- **Marking scheme (rubric):** give homework parts such as *Content 5, Grammar 3, Neatness 2*. Students see how they will be marked and their marks by part.
+- **Ask a teacher:** students post a question; you reply in **More -> Student questions**. Private to the student.
+- **Progress reports:** one tap on any student (**People -> student -> Progress report**) gives a printable report (attendance, exam results, homework, quizzes). Students can print their own from **My report**. There are no ranks and no labels.
+- **Insights and downloads** (**More -> Insights and exports**): attendance trend, subject averages, homework and quiz completion, students needing attention (attendance under 75%, marks under 40%, or 3+ tasks missed), who has never signed in, and CSV downloads for Excel / Google Sheets.
+- **Laptop layout** for the student website, plus faster loading (data is cached on the server) for 100-500 students.
 
 There are no groups or labels for students anywhere: every lesson, quiz and result is plain and the same for everyone in the class.
 
@@ -80,6 +90,21 @@ You can install the same APK on every teacher's phone. Teachers sign in with the
 5. **More -> Timetable** (optional) so students see today's periods on their home page.
 6. Give students the website link and their username and password.
 
+## Upgrading from version 1 (existing data is kept)
+
+1. Open your Apps Script project, replace the whole of `Code.gs` with the new `backend/Code.gs`, and **Save**.
+2. Select the function **`setup`** and press **Run** once. It adds the new sheets and columns (`QBank`, `Doubts`, guardian, marking scheme) and changes the class list from 6-10 to 1-10. It never deletes anything and prints the admin login only if the admin account does not exist yet.
+3. **Deploy -> Manage deployments -> pencil icon -> Version: New version -> Deploy.** The Web App address stays the same.
+4. Replace the student website files in your `gh-pages` branch with the new ones (or just push this repository's `gh-pages` branch). Students may need to close and reopen the site once.
+5. Install the new `LMS-Admin.apk` over the old one (same signing key, so your data and sign-in stay).
+
+## Primary compartment - what to know
+
+- Add Primary students the same way as others (**People -> Add**): class `1` to `5`. There is an optional **Parent / guardian** name and parent phone, useful for the progress report and for the *Needs attention* list (which has a Call button).
+- Young children can use the same username + password. Print or share the login list the app shows after creating students, and tell parents to help the first time. Passwords must be at least 6 characters.
+- For Primary lessons use **picture links** in quizzes (any `https://` image), **videos** and short notes; subject names like *Maths, English, EVS, Art, Music* get matching icons automatically.
+- To change which classes are Primary: **More -> School settings -> Primary compartment classes**.
+
 ## Everyday use
 
 | Task | Where |
@@ -94,6 +119,12 @@ You can install the same APK on every teacher's phone. Teachers sign in with the
 | Mark attendance | **Records -> Attendance**: choose class/date, tap P / A / L, **Save** |
 | Enter marks | **Records -> Marks**: exam name, subject, maximum, then marks per student |
 | Attendance report | **Records -> Report** (flags students below 75%) |
+| Build a quiz from the bank | **Content -> Quizzes -> New quiz -> Add from question bank** (tick questions, or *Add random*) |
+| Fill the bank | **More -> Question bank -> Add / Import** (paste lines: `Question \| A \| B \| C \| D \| correct letter \| explanation`) |
+| Homework with parts | In the homework editor fill *Marking scheme* (`Content, 5` per line); grading then shows one box per part |
+| Reply to a student's question | **More -> Student questions** |
+| See who needs help | **More -> Insights and exports -> Needs attention** (tap a name for the full report) |
+| Download for Excel | **More -> Insights and exports -> Download** (student list, class report, marks, attendance) |
 | Student forgot password | **People -> tap student -> Reset password** |
 
 ## Who can do what
@@ -113,14 +144,16 @@ You can install the same APK on every teacher's phone. Teachers sign in with the
 ## Good to know (limits and honest notes)
 
 - **Speed:** Google Apps Script takes about 1-3 seconds per request. The student site keeps your last loaded pages on the phone so they appear instantly and refresh behind the scenes.
-- **Many students at once:** logins are never blocked. Saving actions (homework submit, quiz start/finish) are processed one at a time by Google; if an entire class of 40 finishes a quiz in the same second, the last student may wait up to a minute. The site retries automatically. For big simultaneous tests, ask students to start a few minutes apart or use a longer opening window.
+- **Many students at once:** logins and reading pages are fast and do not queue (the server keeps a cache, so a typical page needs no spreadsheet read at all). Saving actions (homework submit, quiz start/finish) are still processed one at a time by Google; if a whole class of 40-60 finishes a quiz in the same second, the last student may wait about 20-30 seconds and the site retries automatically. For a whole-school test, stagger classes by a few minutes.
+- **Size:** designed for about 100-500 students. Attendance is the biggest table (students x school days); after a few years you can make a copy of the Sheet for the new year and clear the *Attendance* sheet rows.
+- **Last login time** shown to staff is exact for staff screens; it is not recorded if the server is very busy at that second (cosmetic only).
 - **Google limits:** a free Google account allows roughly 20,000 script runs a day, ample for a few hundred students. A Google Workspace (school) account has higher limits.
 - **Uploads:** student photos are shrunk on the phone; files up to 8 MB. Teacher uploads up to 12 MB. Files are saved in a Drive folder `VVM LMS Uploads` in your account and shared as **"anyone with the link can view"** - nobody can guess the link, but anyone *given* the link can open it.
 - **Wrong passwords:** after 6 wrong attempts the username is locked for 10 minutes. Resetting the password clears the lock.
 - **Quiz timer:** it runs from the moment the quiz is started (checked by the server, so closing and reopening the page does not reset it). Answers are marked on the server, never on the phone.
 - **Security level:** suitable for classroom practice and homework. It is not designed as a locked-down exam system (students could still look things up on another device).
 - **Backups:** the Google Sheet holds everything. Use *File -> Make a copy* now and then (for example at the end of each term).
-- **Keep safe:** `admin-app/signing/` (created by build.sh, never committed) holds the key that signs the APK. Keep it private. If you ever lose it, you can still build a new APK, but phones would need the old app uninstalled first.
+- **Keep safe:** `3-admin-app/source/signing/` holds the key that signs the APK. Keep it private. If you ever lose it, you can still build a new APK, but phones would need the old app uninstalled first.
 
 ## Troubleshooting
 
@@ -143,8 +176,8 @@ On a Linux computer: `sudo apt-get install aapt apksigner zipalign dalvik-exchan
 
 All three parts were tested before delivery:
 
-- **Backend:** 69 automated checks run against the real script code with a stand-in for Google Sheets/Drive - logins, locking, roles, grading, quiz marking, attendance, marks, uploads, password rules.
-- **Student website and admin interface:** about 60 checks in a real browser at phone size, including a simulated Android bridge.
+- **Backend:** 69 older plus 38 new automated checks (compartments, caching, question bank, shuffled options, rubric grading, student questions, reports, analytics, CSV with spreadsheet-formula protection, and a 500-student load run showing 0 spreadsheet reads for a warm student dashboard). Earlier: 69 checks run against the real script code with a stand-in for Google Sheets/Drive - logins, locking, roles, grading, quiz marking, attendance, marks, uploads, password rules.
+- **Student website and admin interface:** about 130 checks in a real browser at phone, tablet and laptop sizes (no sideways scrolling anywhere, keyboard use, printing a report to PDF), including a simulated Android bridge and the Junior (Primary) look.
 - **APK:** builds, is signed (v3), declares Android 10+ (`minSdk 29`).
 
 **Not yet done:** I could not run the APK on a real phone or the script on real Google servers from here. Please do a 10-minute trial first: set up, create 2 test students, make one homework and one quiz, and try them from a phone before announcing it to the class.

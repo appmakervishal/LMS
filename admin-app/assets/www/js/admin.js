@@ -10,6 +10,16 @@
   ADM.classes = function () { return (S.config && S.config.classes) || []; };
   ADM.sections = function () { return (S.config && S.config.sections) || []; };
   ADM.opts = function (arr, blank) { var o = blank !== undefined ? [['', blank]] : []; arr.forEach(function (x) { o.push([x, x]); }); return o; };
+  ADM.compOf = function (cls) { return cls === 'ALL' ? 'ALL' : (((S.config && S.config.primaryClasses) || []).indexOf(String(cls)) >= 0 ? 'primary' : 'secondary'); };
+  ADM.inComp = function (cls) { var c = S.sel.comp || ''; return !c || cls === 'ALL' || ADM.compOf(cls) === c; };
+  ADM.classesFor = function () { return ADM.classes().filter(ADM.inComp); };
+  ADM.compChips = function (onChange) {
+    var row = h('div', { class: 'chips' });
+    [['', 'All classes'], ['primary', 'Primary (1-5)'], ['secondary', 'Secondary (6-10)']].forEach(function (c) {
+      row.appendChild(h('button', { class: 'chip' + ((S.sel.comp || '') === c[0] ? ' on' : ''), onclick: function () { S.sel.comp = c[0]; if (S.sel.cls && !ADM.inComp(S.sel.cls)) S.sel.cls = ''; if (S.tab.cls && !ADM.inComp(S.tab.cls)) S.tab.cls = ''; LMS.store.setJson('adm_sel', S.sel); onChange(); } }, c[1]));
+    });
+    return row;
+  };
   ADM.clsOpts = function (blank) { return ADM.opts(ADM.classes(), blank); };
   ADM.secOpts = function (blank) { return ADM.opts(ADM.sections(), blank); };
   ADM.defCls = function () { return S.tab.cls || S.sel.cls || ADM.classes()[0] || ''; };
@@ -67,7 +77,7 @@
   window.__back = function () {
     if (LMS.closeTopModal()) return true;
     var r = (location.hash.replace(/^#\/?/, '') || 'home');
-    if (['timetable', 'subjects', 'settings', 'log', 'account'].indexOf(r) >= 0) { location.hash = '#/more'; return true; }
+    if (['timetable', 'subjects', 'settings', 'log', 'account', 'analytics', 'bank', 'doubts'].indexOf(r) >= 0) { location.hash = '#/more'; return true; }
     if (r !== 'home' && S.user) { location.hash = '#/home'; return true; }
     return false;
   };
@@ -156,7 +166,7 @@
   function route() {
     var name = location.hash.replace(/^#\/?/, '').split('?')[0] || 'home';
     if (!VIEWS[name]) name = 'home';
-    var tabName = ['timetable', 'subjects', 'settings', 'log', 'account'].indexOf(name) >= 0 ? 'more' : name;
+    var tabName = ['timetable', 'subjects', 'settings', 'log', 'account', 'analytics', 'bank', 'doubts'].indexOf(name) >= 0 ? 'more' : name;
     [].forEach.call(tabbar.querySelectorAll('.tab'), function (a) { a.classList.toggle('on', a.getAttribute('data-r') === tabName); });
     LMS.clear(mainEl); window.scrollTo(0, 0);
     LMS.clear(titleEl); titleEl.appendChild(document.createTextNode((S.config && S.config.schoolName) || 'LMS Admin'));
@@ -171,7 +181,8 @@
     var first = S.user.name.split(' ')[0];
     box.appendChild(h('div', { class: 'hero' }, h('h1', null, 'Welcome, ' + first), h('p', null, new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }))));
     var holder = h('div'); box.appendChild(holder); holder.appendChild(LMS.spinner());
-    LMS.call('stats').then(function (d) {
+    box.insertBefore(ADM.compChips(function () { ADM.route(); }), holder);
+    LMS.call('stats', { comp: S.sel.comp || '' }).then(function (d) {
       LMS.clear(holder);
       var stats = h('div', { class: 'stats mt' },
         h('div', { class: 'stat' }, h('div', { class: 'n' }, d.students), h('div', { class: 'l' }, 'Students')),
@@ -179,6 +190,8 @@
         h('div', { class: 'stat' }, h('div', { class: 'n' }, d.openQuizzes), h('div', { class: 'l' }, 'Quizzes open')),
         ADM.isAdmin() ? h('div', { class: 'stat' }, h('div', { class: 'n' }, d.teachers), h('div', { class: 'l' }, 'Teachers')) : h('div', { class: 'stat' }, h('div', { class: 'n' }, d.activeAssignments), h('div', { class: 'l' }, 'Active homework')));
       holder.appendChild(stats);
+      if (d.openDoubts) holder.appendChild(h('a', { class: 'item mt', href: '#/doubts', style: 'text-decoration:none;color:inherit' }, h('div', { class: 'ic warn' }, LMS.icon('quiz')), h('div', { class: 'body' }, h('div', { class: 't' }, d.openDoubts + ' student question' + (d.openDoubts === 1 ? '' : 's') + ' waiting'), h('div', { class: 's' }, 'Tap to reply')), h('div', { class: 'end' }, LMS.badge('Reply', 'warn'))));
+      holder.appendChild(h('div', { class: 'card mt row between' }, h('div', null, h('div', { class: 'bold' }, 'Primary: ' + d.byComp.primary + '  -  Secondary: ' + d.byComp.secondary), h('div', { class: 'small muted' }, 'Active students')), h('a', { class: 'btn sm', href: '#/analytics' }, LMS.icon('chart', 16), 'Insights')));
       var cls = Object.keys(d.byClass).sort(function (a, b) { return parseInt(a, 10) - parseInt(b, 10) || (a < b ? -1 : 1); });
       if (cls.length) holder.appendChild(h('div', { class: 'card mt' }, h('div', { class: 'muted small bold' }, 'Students by class'), h('div', { class: 'pill-row mt-s' }, cls.map(function (k) { return LMS.badge('Class ' + k + ': ' + d.byClass[k]); }))));
       var at = d.attendanceToday;
@@ -212,25 +225,30 @@
       box.appendChild(seg);
     }
     var st = { cls: mode === 'students' ? S.sel.cls : '', section: mode === 'students' ? S.sel.section : '', q: '' };
-    var list = h('div');
-    function load() {
-      LMS.clear(list).appendChild(LMS.spinner());
-      var p = mode === 'students' ? { role: 'student', cls: st.cls, section: st.section, q: st.q } : { role: '', q: st.q };
-      LMS.call('users.list', p).then(function (rows) {
-        if (mode === 'staff') rows = rows.filter(function (u) { return u.role !== 'student'; });
-        LMS.clear(list);
-        if (!rows.length) return list.appendChild(LMS.empty('No one found', mode === 'students' ? 'Try another class or add students.' : '', 'users'));
-        list.appendChild(h('div', { class: 'muted small', style: 'margin:0 2px 8px' }, rows.length + (mode === 'students' ? ' students' : ' people')));
-        rows.forEach(function (u) {
-          list.appendChild(h('div', { class: 'item', onclick: function () { openPerson(u); } }, LMS.avatar(u.name), h('div', { class: 'body', style: 'margin-left:12px' }, h('div', { class: 't' }, u.name),
-            h('div', { class: 's' }, u.role === 'student' ? ['Class ' + u.cls + u.section, u.roll ? 'Roll ' + u.roll : '', u.username].filter(Boolean).join(' - ') : u.role + ' - ' + u.username)),
-            h('div', { class: 'end' }, u.active ? (u.lastLogin ? null : LMS.badge('Not logged in', 'warn')) : LMS.badge('Disabled', 'bad'))));
-        });
-      }, function (e) { LMS.clear(list).appendChild(LMS.errorBox(e, load)); });
+    var list = h('div'), PAGE = 100;
+    if (mode === 'students') box.appendChild(ADM.compChips(function () { ADM.route(); }));
+    function row(u) {
+      return h('div', { class: 'item', onclick: function () { openPerson(u); } }, LMS.avatar(u.name), h('div', { class: 'body', style: 'margin-left:12px' }, h('div', { class: 't' }, u.name),
+        h('div', { class: 's' }, u.role === 'student' ? ['Class ' + u.cls + u.section, u.roll ? 'Roll ' + u.roll : '', u.username].filter(Boolean).join(' - ') : u.role + ' - ' + u.username)),
+        h('div', { class: 'end' }, u.active ? (u.lastLogin ? null : LMS.badge('Not logged in', 'warn')) : LMS.badge('Disabled', 'bad')));
+    }
+    function load(offset, more) {
+      offset = offset || 0;
+      if (!more) LMS.clear(list).appendChild(LMS.spinner());
+      var p = mode === 'students' ? { role: 'student', cls: st.cls, section: st.section, q: st.q, comp: S.sel.comp || '', limit: PAGE, offset: offset } : { role: '', q: st.q };
+      LMS.call('users.list', p).then(function (res) {
+        var rows = Array.isArray(res) ? res : res.items, total = Array.isArray(res) ? res.length : res.total;
+        if (mode === 'staff') { rows = rows.filter(function (u) { return u.role !== 'student'; }); total = rows.length; }
+        if (more) { var mb = list.querySelector('.moreBtn'); if (mb) list.removeChild(mb); } else LMS.clear(list);
+        if (!rows.length && !more) return list.appendChild(LMS.empty('No one found', mode === 'students' ? 'Try another class or add students.' : '', 'users'));
+        if (!more) list.appendChild(h('div', { class: 'muted small', style: 'margin:0 2px 8px' }, total + (mode === 'students' ? ' students' : ' people')));
+        rows.forEach(function (u) { list.appendChild(row(u)); });
+        if (offset + rows.length < total) list.appendChild(h('button', { class: 'btn block moreBtn mt-s', onclick: function () { load(offset + PAGE, true); } }, 'Show more (' + (total - offset - rows.length) + ' left)'));
+      }, function (e) { LMS.clear(list).appendChild(LMS.errorBox(e, function () { load(); })); });
     }
     var filters = h('div', { class: 'filters' });
     if (mode === 'students') {
-      var cs = h('select', { class: 'input', onchange: function () { st.cls = cs.value; ADM.remember(st.cls); load(); } }, ADM.clsOpts('All classes').map(function (o) { return h('option', { value: o[0], selected: o[0] === st.cls }, o[0] ? 'Class ' + o[1] : o[1]); }));
+      var cs = h('select', { class: 'input', onchange: function () { st.cls = cs.value; ADM.remember(st.cls); load(); } }, ADM.opts(ADM.classesFor(), 'All classes').map(function (o) { return h('option', { value: o[0], selected: o[0] === st.cls }, o[0] ? 'Class ' + o[1] : o[1]); }));
       var ss = h('select', { class: 'input', onchange: function () { st.section = ss.value; ADM.remember(undefined, st.section); load(); } }, ADM.secOpts('All sections').map(function (o) { return h('option', { value: o[0], selected: o[0] === st.section }, o[0] ? 'Section ' + o[1] : o[1]); }));
       filters.appendChild(cs); filters.appendChild(ss);
     }
@@ -250,19 +268,20 @@
     var fields = [{ k: 'name', label: 'Full name', req: true, max: 80, caps: 'words' }];
     if (!u && !student) fields.push({ k: 'role', label: 'Role', type: 'select', options: [['teacher', 'Teacher'], ['admin', 'Admin (full access)']], def: 'teacher' });
     if (student) fields.push({ k: 'cls', label: 'Class', type: 'select', options: ADM.clsOpts(''), req: true, def: ADM.defCls() }, { k: 'section', label: 'Section', type: 'select', options: ADM.secOpts(''), def: S.sel.section }, { k: 'roll', label: 'Roll number', max: 10 });
-    fields.push({ k: 'phone', label: 'Phone (optional)', max: 20, type: 'text' });
+    if (student) fields.push({ k: 'guardian', label: 'Parent / guardian name (optional)', max: 80, caps: 'words' });
+    fields.push({ k: 'phone', label: student ? 'Parent phone (optional)' : 'Phone (optional)', max: 20, type: 'text' });
     if (!u) fields.push({ k: 'username', label: student ? 'Username (leave blank to auto-create)' : 'Username', req: !student, hint: student ? 'Auto username = class + section + roll, e.g. 10a05' : 'Letters and digits, at least 3 characters', caps: 'none', max: 40 },
       { k: 'password', label: 'Password (leave blank to auto-create)', type: 'text', max: 40 });
     ADM.formSheet({ title: u ? 'Edit ' + u.name : (student ? 'Add student' : 'Add teacher / admin'), fields: fields, values: u || {}, saveLabel: u ? 'Save' : 'Create',
       onSave: function (v) {
         var user = u ? { id: u.id, name: v.name, phone: v.phone } : { role: student ? 'student' : v.role, name: v.name, phone: v.phone, username: v.username, password: v.password };
-        if (student) { user.cls = v.cls; user.section = v.section; user.roll = v.roll; }
+        if (student) { user.cls = v.cls; user.section = v.section; user.roll = v.roll; user.guardian = v.guardian; }
         return LMS.call('users.save', { user: user });
       },
       done: function (r) { if (r.password) ADM.credentials('Login created', [{ name: r.user.name, cls: r.user.cls, section: r.user.section, roll: r.user.roll, username: r.user.username, password: r.password }]); else LMS.toast('Saved', 'ok'); route(); } });
   }
   function bulkStudents() {
-    var intro = h('div', { class: 'notice info' }, 'Paste one student per line:  Name, Class, Section, Roll.  You can copy rows straight from Excel / Google Sheets. Blank class or section uses the defaults below.');
+    var intro = h('div', { class: 'notice info' }, 'Paste one student per line:  Name, Class, Section, Roll, Parent phone, Parent name (last two optional).  You can copy rows straight from Excel / Google Sheets. Blank class or section uses the defaults below.');
     var f = ADM.formSheet({ title: 'Add many students', wide: true, saveLabel: 'Create logins', intro: intro,
       fields: [{ k: 'cls', label: 'Default class', type: 'select', options: ADM.clsOpts(''), def: ADM.defCls() }, { k: 'section', label: 'Default section', type: 'select', options: ADM.secOpts(''), def: S.sel.section },
         { k: 'text', label: 'Students', type: 'textarea', rows: 9, req: true, placeholder: 'Arun Kumar, 10, A, 1\nBala Murugan, 10, A, 2\nChitra Devi, 10, A, 3' }],
@@ -273,7 +292,7 @@
           var c = line.indexOf('\t') >= 0 ? line.split('\t') : line.split(',');
           c = c.map(function (x) { return x.trim(); });
           if (i === 0 && /^name$/i.test(c[0])) return;
-          rows.push({ name: c[0], cls: c[1] || v.cls, section: c[2] || v.section, roll: c[3] || '', phone: c[4] || '' });
+          rows.push({ name: c[0], cls: c[1] || v.cls, section: c[2] || v.section, roll: c[3] || '', phone: c[4] || '', guardian: c[5] || '' });
         });
         if (!rows.length) throw LMS.mkErr('Nothing to add');
         var all = { created: [], skipped: [] }, chain = Promise.resolve();
@@ -293,7 +312,7 @@
 
   function openPerson(u) {
     var info = h('div', null, h('div', { class: 'row mb' }, LMS.avatar(u.name), h('div', { class: 'grow', style: 'margin-left:12px' }, h('h3', null, u.name), h('div', { class: 'small muted' }, u.role === 'student' ? 'Class ' + u.cls + u.section + (u.roll ? ' - Roll ' + u.roll : '') : u.role))),
-      h('div', { class: 'card flat' }, h('div', { class: 'kv' }, h('span', null, 'Username'), h('b', null, u.username)), u.phone ? h('div', { class: 'kv' }, h('span', null, 'Phone'), h('b', null, u.phone)) : null,
+      h('div', { class: 'card flat' }, h('div', { class: 'kv' }, h('span', null, 'Username'), h('b', null, u.username)), u.guardian ? h('div', { class: 'kv' }, h('span', null, 'Parent / guardian'), h('b', null, u.guardian)) : null, u.phone ? h('div', { class: 'kv' }, h('span', null, 'Phone'), h('b', null, u.phone)) : null,
         h('div', { class: 'kv' }, h('span', null, 'Last login'), h('b', null, u.lastLogin ? LMS.fmtDT(u.lastLogin) : 'Never')), h('div', { class: 'kv' }, h('span', null, 'Status'), h('b', null, u.active ? 'Active' : 'Disabled'))));
     var prof = h('div'); info.appendChild(prof);
     if (u.role === 'student') {
@@ -307,11 +326,11 @@
         if (p.quizzes.length) prof.appendChild(h('div', { class: 'card flat' }, h('div', { class: 'muted small bold' }, 'Quizzes taken'), p.quizzes.map(function (q) { return h('div', { class: 'kv' }, h('span', null, q.title), h('b', null, q.score + ' / ' + q.total)); })));
       }, function () { LMS.clear(prof); });
     }
-    var acts = ADM.isAdmin() ? [
+    var acts = (u.role === 'student' ? [{ label: 'Progress report', icon: 'file', cls: 'primary', fn: function () { ADM.openReport(u.id); } }] : []).concat(ADM.isAdmin() ? [
       { label: 'Edit details', icon: 'edit', fn: function () { editUser(u); } },
       { label: 'Reset password', icon: 'key', fn: function () { LMS.confirm('Create a new password for ' + u.name + '? The old one will stop working.', 'Reset').then(function (ok) { if (ok) LMS.call('users.reset', { id: u.id }).then(function (r) { ADM.credentials('New password', [{ name: u.name, username: r.username, password: r.password }]); }, LMS.fail); }); } },
       { label: u.active ? 'Disable account' : 'Enable account', icon: u.active ? 'x' : 'check', fn: function () { LMS.call('users.save', { user: { id: u.id, active: !u.active } }).then(function () { LMS.toast(u.active ? 'Account disabled' : 'Account enabled', 'ok'); route(); }, LMS.fail); } },
-      { label: 'Delete permanently', icon: 'trash', cls: 'danger', fn: function () { LMS.confirm('Delete ' + u.name + ' for good? Consider disabling instead - disabled students keep their history.', 'Delete', true).then(function (ok) { if (ok) LMS.call('users.delete', { id: u.id }).then(function () { LMS.toast('Deleted', 'ok'); route(); }, LMS.fail); }); } }] : [];
+      { label: 'Delete permanently', icon: 'trash', cls: 'danger', fn: function () { LMS.confirm('Delete ' + u.name + ' for good? Consider disabling instead - disabled students keep their history.', 'Delete', true).then(function (ok) { if (ok) LMS.call('users.delete', { id: u.id }).then(function () { LMS.toast('Deleted', 'ok'); route(); }, LMS.fail); }); } }] : []);
     var m = LMS.sheet({ title: 'Profile', body: h('div', null, info), wide: true });
     acts.forEach(function (a) { m.body.appendChild(h('button', { class: 'btn block mt-s ' + (a.cls || ''), onclick: function () { m.close(); setTimeout(a.fn, 220); } }, LMS.icon(a.icon, 18), a.label)); });
   }
@@ -320,7 +339,7 @@
   VIEWS.more = function (box) {
     box.appendChild(h('div', { class: 'card row' }, LMS.avatar(S.user.name), h('div', { class: 'grow', style: 'margin-left:12px' }, h('h3', null, S.user.name), h('div', { class: 'small muted' }, (S.user.role === 'admin' ? 'Administrator' : 'Teacher') + ' - ' + S.user.username))));
     box.appendChild(h('div', { style: 'height:14px' }));
-    var items = [['timetable', 'Timetable', 'clock', 'Weekly periods for each class'], ADM.isAdmin() ? ['subjects', 'Subjects', 'book', 'Subjects offered in each class'] : null,
+    var items = [['analytics', 'Insights and exports', 'chart', 'Charts, students needing attention, CSV downloads'], ['bank', 'Question bank', 'quiz', 'Reusable questions for quizzes'], ['doubts', 'Student questions', 'clipboard', 'Doubts students asked - reply here'], ['timetable', 'Timetable', 'clock', 'Weekly periods for each class'], ADM.isAdmin() ? ['subjects', 'Subjects', 'book', 'Subjects offered in each class'] : null,
       ADM.isAdmin() ? ['settings', 'School settings', 'gear', 'Name, classes, sections, login message'] : null, ADM.isAdmin() ? ['log', 'Activity log', 'clipboard', 'Who changed what'] : null, ['account', 'My account', 'user', 'Password, server, sign out']];
     items.forEach(function (r) {
       if (!r) return;
@@ -334,7 +353,7 @@
     LMS.call('settings.get').then(function (s) {
       LMS.clear(holder);
       var f = LMS.form([{ k: 'schoolName', label: 'School name', req: true }, { k: 'academicYear', label: 'Academic year' },
-        { k: 'classes', label: 'Classes', hint: 'Comma separated, e.g. 6,7,8,9,10', req: true }, { k: 'sections', label: 'Sections', hint: 'Comma separated, e.g. A,B,C,D' },
+        { k: 'classes', label: 'All classes', hint: 'Comma separated, e.g. 1,2,3,4,5,6,7,8,9,10', req: true }, { k: 'primaryClasses', label: 'Primary compartment classes', hint: 'Classes that get the Primary (junior) look in the student website, e.g. 1,2,3,4,5' }, { k: 'sections', label: 'Sections', hint: 'Comma separated, e.g. A,B,C,D' },
         { k: 'loginHelp', label: 'Message on the login page', type: 'textarea', rows: 2, hint: 'Shown to students under the sign-in box' }], s);
       var btn = h('button', { class: 'btn primary block' }, 'Save settings');
       btn.addEventListener('click', function () {
@@ -368,7 +387,7 @@
     box.appendChild(h('div', { class: 'section-title' }, h('h2', null, 'Change password'))); box.appendChild(h('div', { class: 'card' }, f.el, btn));
     if (LMS.isNative) box.appendChild(h('button', { class: 'btn block mt', onclick: function () { showServerSetup(true); } }, LMS.icon('link', 18), 'Change server address'));
     box.appendChild(h('button', { class: 'btn block mt', onclick: function () { LMS.confirm('Sign out of the admin app?', 'Sign out').then(function (ok) { if (ok) logout(); }); } }, LMS.icon('logout', 18), 'Sign out'));
-    box.appendChild(h('p', { class: 'muted small center mt' }, 'LMS Admin v1.0.0'));
+    box.appendChild(h('p', { class: 'muted small center mt' }, 'LMS Admin v2.0.0'));
   };
 
   ADM.boot = boot;

@@ -24,12 +24,14 @@
       seg.appendChild(h('button', { class: tab === t[0] ? 'on' : '', onclick: function () { S.tab.content = t[0]; ADM.route(); } }, t[1]));
     });
     box.appendChild(seg);
+    box.appendChild(ADM.compChips(function () { ADM.route(); }));
     var chips = h('div', { class: 'chips' });
-    [''].concat(ADM.classes()).forEach(function (c) { chips.appendChild(h('button', { class: 'chip' + (cls === c ? ' on' : ''), onclick: function () { S.tab.cls = c; ADM.route(); } }, c ? 'Class ' + c : 'All classes')); });
+    [''].concat(ADM.classesFor()).forEach(function (c) { chips.appendChild(h('button', { class: 'chip' + (cls === c ? ' on' : ''), onclick: function () { S.tab.cls = c; ADM.route(); } }, c ? 'Class ' + c : 'All classes')); });
     box.appendChild(chips);
     var list = h('div', null, LMS.spinner()); box.appendChild(list);
     ADM.loadSubjects().then(function () {}, function () {});
     LMS.call(tab + '.list', { cls: cls }).then(function (rows) {
+      rows = rows.filter(function (r) { return ADM.inComp(r.cls); });
       LMS.clear(list);
       if (!rows.length) return list.appendChild(LMS.empty('Nothing here yet', 'Tap the button above to add one.', tab === 'quizzes' ? 'quiz' : tab === 'assignments' ? 'task' : tab === 'announcements' ? 'bell' : 'book'));
       rows.forEach(function (r) { list.appendChild(ITEMS[tab](r)); });
@@ -80,10 +82,16 @@
   /* ================= homework ================= */
   function openAssignment(a) {
     ADM.loadSubjects().then(function () {
-      ADM.formSheet({ title: a ? 'Edit homework' : 'New homework', values: a || { cls: ADM.defCls(), maxMarks: 10 }, onSave: function (v) { if (a) v.id = a.id; return save('assignments')(v); },
+      var vals = a ? JSON.parse(JSON.stringify(a)) : { cls: ADM.defCls(), maxMarks: 10 };
+      vals.rubricText = (a && a.rubric ? a.rubric : []).map(function (r) { return r.c + ', ' + r.m; }).join('\n');
+      ADM.formSheet({ title: a ? 'Edit homework' : 'New homework', values: vals, onSave: function (v) {
+          if (a) v.id = a.id;
+          v.rubric = (v.rubricText || '').split(/\r?\n/).map(function (l) { var i = l.lastIndexOf(','); return i > 0 ? { c: l.slice(0, i).trim(), m: Number(l.slice(i + 1)) } : null; }).filter(function (r) { return r && r.c && r.m > 0; });
+          delete v.rubricText; return save('assignments')(v); },
         done: function () { LMS.toast('Saved', 'ok'); ADM.reload(); },
         fields: [{ k: 'cls', label: 'Class', type: 'select', options: ADM.clsOpts(), req: true }, { k: 'subject', label: 'Subject', list: ADM.subjectNames(), max: 60 }, { k: 'title', label: 'Title', req: true, max: 120 },
           { k: 'body', label: 'Instructions', type: 'textarea', rows: 4 }, { k: 'due', label: 'Deadline', type: 'datetime', hint: 'Leave empty for no deadline' }, { k: 'maxMarks', label: 'Maximum marks', type: 'number', min: 1, req: true },
+          { k: 'rubricText', label: 'Marking scheme (optional)', type: 'textarea', rows: 4, hint: 'One part per line:  Name, marks   e.g.  Content, 5  /  Grammar, 3.  Maximum marks then becomes the total.', placeholder: 'Content, 5\nGrammar, 3\nNeatness, 2' },
           { k: 'url', label: 'Attachment (optional)', type: 'upload', placeholder: 'https://...', maxMB: 12 }] });
     });
   }
@@ -119,16 +127,32 @@
   }
   ADM.openSubmissions = function (id) { if (id) openSubmissions(id); };
   function gradeSheet(a, s, after) {
-    var sub = s.sub;
-    var f = LMS.form([{ k: 'marks', label: 'Marks (out of ' + a.maxMarks + ')', type: 'number', min: 0, step: '0.5', req: true }, { k: 'feedback', label: 'Feedback for the student', type: 'textarea', rows: 3, max: 1000 }], { marks: sub.marks === null ? '' : sub.marks, feedback: sub.feedback });
+    var sub = s.sub, rb = a.rubric && a.rubric.length ? a.rubric : null, inputs = [], total = h('b', null, '0');
+    var f = rb ? null : LMS.form([{ k: 'marks', label: 'Marks (out of ' + a.maxMarks + ')', type: 'number', min: 0, step: '0.5', req: true }, { k: 'feedback', label: 'Feedback for the student', type: 'textarea', rows: 3, max: 1000 }], { marks: sub.marks === null ? '' : sub.marks, feedback: sub.feedback || '' });
+    var ff = rb ? LMS.form([{ k: 'feedback', label: 'Feedback for the student', type: 'textarea', rows: 3, max: 1000 }], { feedback: sub.feedback || '' }) : null;
+    var rubBox = null;
+    if (rb) {
+      var recalc = function () { var t = 0; inputs.forEach(function (i) { t += Number(i.value) || 0; }); total.textContent = (Math.round(t * 100) / 100) + ' / ' + a.maxMarks; };
+      rubBox = h('div', { class: 'card flat' }, h('div', { class: 'muted small bold' }, 'Marks by part'));
+      rb.forEach(function (r, i) {
+        var inp = h('input', { class: 'input', type: 'number', min: 0, max: r.m, step: '0.5', inputmode: 'decimal', style: 'width:90px;text-align:right', value: sub.scores && sub.scores[i] !== null && sub.scores[i] !== undefined ? sub.scores[i] : '', oninput: recalc });
+        inputs.push(inp); rubBox.appendChild(h('div', { class: 'kv', style: 'align-items:center' }, h('span', null, r.c + '  (max ' + r.m + ')'), inp));
+      });
+      rubBox.appendChild(h('div', { class: 'kv' }, h('span', null, 'Total'), total)); recalc();
+    }
     var body = h('div', null, h('div', { class: 'muted small' }, s.name + (s.roll ? ' - Roll ' + s.roll : '')), sub.late ? h('div', { class: 'notice mt-s' }, 'Submitted late') : null,
       sub.text ? h('div', { class: 'sub-box pre' }, LMS.linkify(sub.text)) : null,
       sub.url ? h('a', { class: 'btn block', href: sub.url, target: '_blank', rel: 'noopener', onclick: function (e) { LMS.openUrl(sub.url, e); } }, LMS.icon('file', 18), sub.fileName ? 'Open ' + sub.fileName : 'Open attached work') : null,
-      h('div', { class: 'hr' }), f.el);
+      h('div', { class: 'hr' }), rubBox, (f || ff).el);
     var btn = h('button', { class: 'btn primary' }, 'Save marks'), m;
     btn.addEventListener('click', function () {
-      var v = f.get(true); if (!v) return;
-      LMS.busy(btn, LMS.call('submissions.grade', { id: sub.id, marks: v.marks, feedback: v.feedback })).then(function () { LMS.toast('Saved', 'ok'); m.close(); after(); }, LMS.fail);
+      var v = (f || ff).get(true); if (!v) return;
+      var req = { id: sub.id, feedback: v.feedback };
+      if (rb) {
+        req.scores = inputs.map(function (i) { return i.value === '' ? null : Number(i.value); });
+        if (req.scores.every(function (x) { return x === null; })) return LMS.toast('Enter marks for at least one part', 'bad');
+      } else req.marks = v.marks;
+      LMS.busy(btn, LMS.call('submissions.grade', req)).then(function () { LMS.toast('Saved', 'ok'); m.close(); after(); }, LMS.fail);
     });
     m = LMS.sheet({ title: 'Grade work', body: body, footer: [btn] });
   }
@@ -172,7 +196,7 @@
   }
 
   /* ---- quiz editor ---- */
-  function blankQ(t) { return t === 'short' ? { t: 'short', q: '', a: '', m: 1, e: '' } : { t: 'mcq', q: '', o: ['', '', '', ''], a: null, m: 1, e: '' }; }
+  function blankQ(t) { return t === 'short' ? { t: 'short', q: '', a: '', m: 1, e: '', img: '' } : { t: 'mcq', q: '', o: ['', '', '', ''], a: null, m: 1, e: '', img: '' }; }
 
   function openQuiz(q) {
     ADM.loadSubjects().then(function () {
@@ -182,7 +206,7 @@
         { k: 'cls', label: 'Class', type: 'select', options: ADM.clsOpts(), req: true }, { k: 'subject', label: 'Subject', list: ADM.subjectNames(), max: 60 }, { k: 'title', label: 'Quiz title', req: true, max: 120 },
         { k: 'minutes', label: 'Time limit in minutes (0 = no limit)', type: 'number', min: 0 }, { k: 'maxAttempts', label: 'Attempts allowed per student', type: 'number', min: 1 },
         { k: 'openFrom', label: 'Opens at (optional)', type: 'datetime' }, { k: 'openTill', label: 'Closes at (optional)', type: 'datetime' },
-        { k: 'shuffle', label: 'Shuffle question order', type: 'checkbox' }, { k: 'showAnswers', label: 'Let students review correct answers after submitting', type: 'checkbox' }, { k: 'published', label: 'Published (visible to students)', type: 'checkbox' }],
+        { k: 'shuffle', label: 'Shuffle questions and answer options for each student', type: 'checkbox' }, { k: 'showAnswers', label: 'Let students review correct answers after submitting', type: 'checkbox' }, { k: 'published', label: 'Published (visible to students)', type: 'checkbox' }],
         q || { cls: ADM.defCls(), minutes: 10, maxAttempts: 1, showAnswers: true, published: false });
       var qBox = h('div'), count = h('b');
       function draw() {
@@ -200,6 +224,7 @@
         });
         card.appendChild(seg);
         card.appendChild(h('div', { class: 'field' }, h('textarea', { class: 'input', rows: 2, placeholder: 'Type the question', value: x.q, oninput: function (e) { x.q = e.target.value; } })));
+        card.appendChild(h('div', { class: 'field' }, h('input', { class: 'input', placeholder: 'Picture link (optional, https://...)', value: x.img || '', oninput: function (e) { x.img = e.target.value.trim(); } })));
         if (x.t === 'short') {
           card.appendChild(h('div', { class: 'field' }, h('label', null, 'Accepted answer(s)'), h('input', { class: 'input', placeholder: 'e.g. photosynthesis|Photosynthesis', value: x.a, oninput: function (e) { x.a = e.target.value; } }), h('small', { class: 'muted' }, 'Separate alternatives with |  (capital letters do not matter)')));
         } else {
@@ -219,16 +244,17 @@
         return qs.map(function (x, i) {
           var n = 'Question ' + (i + 1);
           if (!x.q.trim()) throw LMS.mkErr(n + ' has no text');
-          if (x.t === 'short') { if (!String(x.a).trim()) throw LMS.mkErr(n + ' needs an accepted answer'); return { t: 'short', q: x.q.trim(), a: String(x.a).trim(), m: x.m || 1, e: (x.e || '').trim() }; }
+          if (x.t === 'short') { if (!String(x.a).trim()) throw LMS.mkErr(n + ' needs an accepted answer'); return { t: 'short', q: x.q.trim(), a: String(x.a).trim(), m: x.m || 1, e: (x.e || '').trim(), img: (x.img || '').trim() }; }
           var map = [], opts = [];
           x.o.forEach(function (t, oi) { if (t.trim()) { map[oi] = opts.length; opts.push(t.trim()); } });
           if (opts.length < 2) throw LMS.mkErr(n + ' needs at least 2 options');
           if (x.a === null || map[x.a] === undefined) throw LMS.mkErr(n + ': choose the correct option');
-          return { t: 'mcq', q: x.q.trim(), o: opts, a: map[x.a], m: x.m || 1, e: (x.e || '').trim() };
+          return { t: 'mcq', q: x.q.trim(), o: opts, a: map[x.a], m: x.m || 1, e: (x.e || '').trim(), img: (x.img || '').trim() };
         });
       }
       var addBar = h('div', { class: 'row wrap sp mt-s' },
         h('button', { class: 'btn sm', onclick: function () { qs.push(blankQ('mcq')); draw(); } }, LMS.icon('plus', 16), 'Add question'),
+        h('button', { class: 'btn sm', onclick: function () { var cv = meta.get(false) || {}; ADM.pickFromBank(cv.cls || ADM.defCls(), cv.subject || '', function (list) { qs = qs.filter(function (x) { return x.q.trim(); }).concat(list.map(function (b) { var n = blankQ(b.t); n.q = b.q; n.a = b.a; n.m = b.m || 1; n.e = b.e || ''; n.img = b.img || ''; if (b.t === 'mcq') { n.o = b.o.slice(); while (n.o.length < 4) n.o.push(''); } return n; })); draw(); }); } }, LMS.icon('book', 16), 'Add from question bank'),
         h('button', { class: 'btn sm', onclick: function () { importSheet(function (list) { qs = qs.filter(function (x) { return x.q.trim(); }).concat(list); draw(); }); } }, LMS.icon('upload', 16), 'Import from text'));
       var body = h('div', null, meta.el, h('div', { class: 'section-title', style: 'margin-top:6px' }, h('h2', null, 'Questions'), count), addBar, h('div', { class: 'mt-s' }, qBox));
       var btn = h('button', { class: 'btn primary' }, 'Save quiz'), m;
