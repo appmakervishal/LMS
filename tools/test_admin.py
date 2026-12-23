@@ -71,12 +71,12 @@ with sync_playwright() as p:
     check('bulk: 3 created, 2 skipped', '3 logins created' in txt and 'Skipped 2' in txt, txt[:200])
     page.screenshot(path=f'{OUT}/a05-bulk.png'); sheet_close(page)
 
-    page.click('button:has-text("Add")'); page.click('.sheet button:has-text("teacher / admin")'); page.wait_for_selector('.sheet input')
+    page.click('button:has-text("Add")'); page.click('.sheet button:has-text("Add a teacher")'); page.wait_for_selector('.sheet input')
     ins = page.query_selector_all('.sheet input.input')
     ins[0].fill('Mr Karthik'); page.fill('.sheet input[placeholder=""]:nth-of-type(1)', '') if False else None
     page.fill('.sheet .field:has-text("Username") input', 'karthik'); page.click('.sheet-foot .btn.primary'); page.wait_for_selector('.cred-table')
     check('staff account created', 'karthik' in page.inner_text('.overlay >> nth=-1')); sheet_close(page)
-    page.click('.seg button:has-text("Teachers")'); page.wait_for_selector('#main .item'); page.wait_for_timeout(300)
+    page.click('.seg button:has-text("Staff")'); page.wait_for_selector('#main .item'); page.wait_for_timeout(300)
     check('people: staff tab lists teachers/admins', len(page.query_selector_all('#main .item')) >= 3)
 
     # content: lesson

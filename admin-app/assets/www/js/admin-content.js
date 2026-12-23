@@ -18,7 +18,7 @@
   VIEWS.content = function (box) {
     var tab = S.tab.content, cls = S.tab.cls;
     var adders = { materials: ['Add lesson', function () { openMaterial(); }], assignments: ['New homework', function () { openAssignment(); }], quizzes: ['New quiz', function () { openQuiz(); }], announcements: ['New notice', function () { openNotice(); }] };
-    box.appendChild(ADM.head('Content', ADM.addBtn(adders[tab][0], adders[tab][1])));
+    box.appendChild(ADM.head('Content', ADM.addBtn(adders[tab][0], adders[tab][1], tab === 'announcements' ? 'notice' : 'content')));
     var seg = h('div', { class: 'seg' });
     [['materials', 'Lessons'], ['assignments', 'Homework'], ['quizzes', 'Quizzes'], ['announcements', 'Notices']].forEach(function (t) {
       seg.appendChild(h('button', { class: tab === t[0] ? 'on' : '', onclick: function () { S.tab.content = t[0]; ADM.route(); } }, t[1]));
@@ -33,7 +33,7 @@
     LMS.call(tab + '.list', { cls: cls }).then(function (rows) {
       rows = rows.filter(function (r) { return ADM.inComp(r.cls); });
       LMS.clear(list);
-      if (!rows.length) return list.appendChild(LMS.empty('Nothing here yet', 'Tap the button above to add one.', tab === 'quizzes' ? 'quiz' : tab === 'assignments' ? 'task' : tab === 'announcements' ? 'bell' : 'book'));
+      if (!rows.length) return list.appendChild(LMS.empty('Nothing here yet', ADM.can(tab === 'announcements' ? 'notice' : 'content') ? 'Tap the button above to add one.' : (ADM.isTeacher() && !ADM.classes().length ? 'No classes assigned to you yet.' : 'Your HM or Grade 1 teacher adds content here.'), tab === 'quizzes' ? 'quiz' : tab === 'assignments' ? 'task' : tab === 'announcements' ? 'bell' : 'book'));
       rows.forEach(function (r) { list.appendChild(ITEMS[tab](r)); });
     }, function (e) { LMS.clear(list).appendChild(LMS.errorBox(e, ADM.route)); });
   };
@@ -76,7 +76,7 @@
   function materialSheet(m) {
     ADM.actionSheet(m.title, h('div', null, h('div', { class: 'muted small mb' }, [clsLabel(m.cls), m.subject, KIND_LABEL[m.kind]].filter(Boolean).join(' - ')), m.body ? h('div', { class: 'sub-box pre' }, LMS.linkify(m.body)) : null,
       m.url ? h('a', { class: 'btn block', href: m.url, target: '_blank', rel: 'noopener', onclick: function (e) { LMS.openUrl(m.url, e); } }, LMS.icon('link', 18), 'Open file / link') : null),
-      [{ label: 'Edit', icon: 'edit', fn: function () { openMaterial(m); } }, { label: 'Delete', icon: 'trash', cls: 'danger', fn: function () { del('materials', m.id, m.title); } }]);
+      [{ label: 'Edit', icon: 'edit', hide: !m.canEdit, fn: function () { openMaterial(m); } }, { label: 'Delete', icon: 'trash', cls: 'danger', hide: !m.canEdit, fn: function () { del('materials', m.id, m.title); } }]);
   }
 
   /* ================= homework ================= */
@@ -99,7 +99,7 @@
   function assignmentSheet(a) {
     ADM.actionSheet(a.title, h('div', null, h('div', { class: 'muted small mb' }, [clsLabel(a.cls), a.subject, a.due ? 'Due ' + LMS.fmtDT(a.due) : 'No deadline', 'Max ' + a.maxMarks].filter(Boolean).join(' - ')), a.body ? h('div', { class: 'sub-box pre' }, LMS.linkify(a.body)) : null,
       h('div', { class: 'tcount' }, h('div', { class: 'stat' }, h('div', { class: 'n' }, a.submitted), h('div', { class: 'l' }, 'Submitted')), h('div', { class: 'stat' }, h('div', { class: 'n' }, a.graded), h('div', { class: 'l' }, 'Graded')))),
-      [{ label: 'View submissions and grade', icon: 'check', cls: 'primary', fn: function () { openSubmissions(a.id); } }, { label: 'Edit', icon: 'edit', fn: function () { openAssignment(a); } }, { label: 'Delete', icon: 'trash', cls: 'danger', fn: function () { del('assignments', a.id, a.title); } }]);
+      [{ label: 'View submissions and grade', icon: 'check', cls: 'primary', fn: function () { openSubmissions(a.id); } }, { label: 'Edit', icon: 'edit', hide: !a.canEdit, fn: function () { openAssignment(a); } }, { label: 'Delete', icon: 'trash', cls: 'danger', fn: function () { del('assignments', a.id, a.title); } }]);
   }
 
   function openSubmissions(assignmentId) {
@@ -144,6 +144,7 @@
       sub.text ? h('div', { class: 'sub-box pre' }, LMS.linkify(sub.text)) : null,
       sub.url ? h('a', { class: 'btn block', href: sub.url, target: '_blank', rel: 'noopener', onclick: function (e) { LMS.openUrl(sub.url, e); } }, LMS.icon('file', 18), sub.fileName ? 'Open ' + sub.fileName : 'Open attached work') : null,
       h('div', { class: 'hr' }), rubBox, (f || ff).el);
+    var ro = a.canGrade === false;
     var btn = h('button', { class: 'btn primary' }, 'Save marks'), m;
     btn.addEventListener('click', function () {
       var v = (f || ff).get(true); if (!v) return;
@@ -154,28 +155,29 @@
       } else req.marks = v.marks;
       LMS.busy(btn, LMS.call('submissions.grade', req)).then(function () { LMS.toast('Saved', 'ok'); m.close(); after(); }, LMS.fail);
     });
-    m = LMS.sheet({ title: 'Grade work', body: body, footer: [btn] });
+    if (ro) { body = h('div', null, h('div', { class: 'muted small' }, s.name + (s.roll ? ' - Roll ' + s.roll : '')), sub.text ? h('div', { class: 'sub-box pre' }, LMS.linkify(sub.text)) : null, sub.url ? h('a', { class: 'btn block', href: sub.url, target: '_blank', rel: 'noopener', onclick: function (e) { LMS.openUrl(sub.url, e); } }, LMS.icon('file', 18), 'Open attached work') : null, h('div', { class: 'notice info mt' }, 'Only the teacher of this subject can give marks.' + (sub.marks !== null ? ' Marks given: ' + sub.marks + ' / ' + a.maxMarks : ''))); }
+    m = LMS.sheet({ title: ro ? 'Student work' : 'Grade work', body: body, footer: ro ? [] : [btn] });
   }
 
   /* ================= notices ================= */
   function openNotice(n) {
-    ADM.formSheet({ title: n ? 'Edit notice' : 'New notice', values: n || { cls: 'ALL' }, onSave: function (v) { if (n) v.id = n.id; return save('announcements')(v); }, done: function () { LMS.toast('Posted', 'ok'); ADM.reload(); },
-      fields: [{ k: 'cls', label: 'Send to', type: 'select', options: [['ALL', 'All classes']].concat(ADM.classes().map(function (c) { return [c, 'Class ' + c]; })), req: true }, { k: 'title', label: 'Title', req: true, max: 120 },
+    ADM.formSheet({ title: n ? 'Edit notice' : 'New notice', values: n || { cls: (ADM.isAdmin() || (S.user.role === 'hm' && ADM.sc().comps.length === 2)) ? 'ALL' : ADM.defCls() }, onSave: function (v) { if (n) v.id = n.id; return save('announcements')(v); }, done: function () { LMS.toast('Posted', 'ok'); ADM.reload(); },
+      fields: [{ k: 'cls', label: 'Send to', type: 'select', options: ((ADM.isAdmin() || (S.user.role === 'hm' && ADM.sc().comps.length === 2)) ? [['ALL', 'All classes']] : []).concat(ADM.classes().map(function (c) { return [c, 'Class ' + c]; })), req: true }, { k: 'title', label: 'Title', req: true, max: 120 },
         { k: 'body', label: 'Message', type: 'textarea', rows: 5 }, { k: 'pinned', label: 'Pin to the top', type: 'checkbox' }] });
   }
   ADM.openNotice = function () { openNotice(); };
   function noticeSheet(n) {
     ADM.actionSheet(n.title, h('div', null, h('div', { class: 'muted small mb' }, clsLabel(n.cls) + ' - ' + LMS.fmtDT(n.createdAt)), n.body ? h('div', { class: 'sub-box pre' }, LMS.linkify(n.body)) : null),
-      [{ label: 'Edit', icon: 'edit', fn: function () { openNotice(n); } }, { label: 'Delete', icon: 'trash', cls: 'danger', fn: function () { del('announcements', n.id, n.title); } }]);
+      [{ label: 'Edit', icon: 'edit', hide: !n.canEdit, fn: function () { openNotice(n); } }, { label: 'Delete', icon: 'trash', cls: 'danger', hide: !n.canEdit, fn: function () { del('announcements', n.id, n.title); } }]);
   }
 
   /* ================= quizzes ================= */
   function quizSheet(q) {
     ADM.actionSheet(q.title, h('div', null, h('div', { class: 'muted small mb' }, [clsLabel(q.cls), q.subject, q.questionCount + ' questions', q.minutes ? q.minutes + ' min' : 'untimed', q.published ? 'Published' : 'Draft'].filter(Boolean).join(' - ')),
       h('div', { class: 'tcount' }, h('div', { class: 'stat' }, h('div', { class: 'n' }, q.attempts), h('div', { class: 'l' }, 'Attempts')))),
-      [{ label: 'View results', icon: 'chart', cls: 'primary', fn: function () { quizResults(q.id); } }, { label: 'Edit questions and settings', icon: 'edit', fn: function () { openQuiz(q); } },
-        { label: q.published ? 'Unpublish (hide from students)' : 'Publish to students', icon: q.published ? 'x' : 'check', fn: function () { LMS.call('quizzes.save', { item: { id: q.id, published: !q.published } }).then(function () { LMS.toast(q.published ? 'Hidden from students' : 'Published', 'ok'); ADM.reload(); }, LMS.fail); } },
-        { label: 'Delete (and all results)', icon: 'trash', cls: 'danger', fn: function () { del('quizzes', q.id, q.title); } }]);
+      [{ label: 'View results', icon: 'chart', cls: 'primary', fn: function () { quizResults(q.id); } }, { label: 'Edit questions and settings', icon: 'edit', hide: !q.canEdit, fn: function () { openQuiz(q); } },
+        { label: q.published ? 'Unpublish (hide from students)' : 'Publish to students', icon: q.published ? 'x' : 'check', hide: !q.canEdit, fn: function () { LMS.call('quizzes.save', { item: { id: q.id, published: !q.published } }).then(function () { LMS.toast(q.published ? 'Hidden from students' : 'Published', 'ok'); ADM.reload(); }, LMS.fail); } },
+        { label: 'Delete (and all results)', icon: 'trash', cls: 'danger', hide: !q.canEdit, fn: function () { del('quizzes', q.id, q.title); } }]);
   }
 
   function quizResults(quizId) {

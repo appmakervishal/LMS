@@ -23,7 +23,7 @@ t('create primary + secondary students and a teacher', () => {
     { name: 'Sara', cls: '9', section: 'A', roll: '1' },
     { name: 'Tom', cls: '10', section: 'A', roll: '2' }] }));
   assert.strictEqual(r.created.length, 5);
-  ok(api('users.save', A, { user: { role: 'teacher', name: 'Ms T', username: 'mst', password: 'teachpass1' } }));
+  ok(api('users.save', A, { user: { role: 'teacher1', name: 'Ms T', username: 'mst', password: 'teachpass1', homeroom: '*', teaches: '*' } }));
   tp = ok(m.call({ action: 'login', username: 'mst', password: 'teachpass1' })).token;
   ts = {}; r.created.forEach(c => { ts[c.name] = c; });
 });

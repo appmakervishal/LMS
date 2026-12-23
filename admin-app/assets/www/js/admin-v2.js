@@ -88,7 +88,7 @@
 
   VIEWS.bank = function (box) {
     var st = { cls: S.sel.cls || '', subject: '', chapter: '', level: '', q: '' };
-    box.appendChild(ADM.head('Question bank', h('div', { class: 'row' }, h('button', { class: 'btn sm', onclick: function () { bankImport(load); } }, LMS.icon('upload', 16), 'Import'), ADM.addBtn('Add', function () { bankForm(null, load); })), '#/more'));
+    box.appendChild(ADM.head('Question bank', h('div', { class: 'row' }, ADM.can('qbank') ? h('button', { class: 'btn sm', onclick: function () { bankImport(load); } }, LMS.icon('upload', 16), 'Import') : null, ADM.addBtn('Add', function () { bankForm(null, load); }, 'qbank')), '#/more'));
     box.appendChild(h('div', { class: 'notice info' }, 'Save good questions once, then build quizzes by picking them or adding a random set. Quizzes keep their own copy, so editing the bank never changes a quiz students already took.'));
     var filt = h('div', { class: 'filters' }), chap = h('select', { class: 'input' });
     var cs = sel(ADM.opts(ADM.classes(), 'All classes'), st.cls, function (v) { st.cls = v; ADM.remember(v); st.chapter = ''; load(); });
@@ -114,7 +114,7 @@
         if (!offset) list.appendChild(h('div', { class: 'muted small', style: 'margin:0 2px 8px' }, d.total + ' question' + (d.total === 1 ? '' : 's')));
         d.items.forEach(function (q) {
           list.appendChild(h('div', { class: 'item', onclick: function () { ADM.actionSheet('Question', h('div', null, h('div', { class: 'sub-box pre' }, q.q), q.t === 'mcq' ? q.o.map(function (o, i) { return h('div', { class: 'kv' }, h('span', null, String.fromCharCode(65 + i) + '.'), h('b', null, o + (i === q.a ? '  \u2713' : ''))); }) : h('div', { class: 'kv' }, h('span', null, 'Answer'), h('b', null, q.a))),
-            [{ label: 'Edit', icon: 'edit', fn: function () { bankForm(q, load); } }, { label: 'Delete', icon: 'trash', cls: 'danger', fn: function () { LMS.confirm('Delete this question from the bank?', 'Delete', true).then(function (ok) { if (ok) LMS.call('qbank.del', { ids: [q.id] }).then(function () { LMS.toast('Deleted', 'ok'); load(); }, LMS.fail); }); } }]); } },
+            [{ label: 'Edit', icon: 'edit', needs: 'qbank', hide: !ADM.canTeachSubj(q.cls, q.subject), fn: function () { bankForm(q, load); } }, { label: 'Delete', icon: 'trash', cls: 'danger', needs: 'qbank', hide: !ADM.canTeachSubj(q.cls, q.subject), fn: function () { LMS.confirm('Delete this question from the bank?', 'Delete', true).then(function (ok) { if (ok) LMS.call('qbank.del', { ids: [q.id] }).then(function () { LMS.toast('Deleted', 'ok'); load(); }, LMS.fail); }); } }]); } },
             h('div', { class: 'ic' }, LMS.icon('quiz')), h('div', { class: 'body' }, h('div', { class: 't' }, q.q.length > 90 ? q.q.slice(0, 90) + '...' : q.q), h('div', { class: 's' }, ['Class ' + q.cls, q.subject, q.chapter, q.t === 'mcq' ? 'MCQ' : 'Short'].filter(Boolean).join(' - '))),
             h('div', { class: 'end' }, LMS.badge(q.level, q.level === 'hard' ? 'bad' : q.level === 'easy' ? 'ok' : 'warn'))));
         });
@@ -180,6 +180,7 @@
       });
     }, function (e) { LMS.clear(list).appendChild(LMS.errorBox(e, ADM.route)); });
     function reply(d) {
+      if (!ADM.can('doubts')) return LMS.sheet({ title: d.student, body: h('div', null, h('h3', null, d.title), d.body ? h('div', { class: 'sub-box pre' }, d.body) : null, d.answer ? h('div', { class: 'notice mt' }, d.answer) : null) });
       var f = LMS.form([{ k: 'answer', label: 'Your answer', type: 'textarea', rows: 5, req: true, max: 3000 }], { answer: d.answer || '' });
       var btn = h('button', { class: 'btn primary' }, d.status === 'answered' ? 'Update answer' : 'Send answer'), m;
       btn.addEventListener('click', function () { var v = f.get(true); if (!v) return; LMS.busy(btn, LMS.call('doubts.answer', { id: d.id, answer: v.answer })).then(function () { LMS.toast('Sent', 'ok'); m.close(); ADM.route(); }, LMS.fail); });
@@ -247,7 +248,7 @@
           exportCsv(b[1], { cls: st.cls, section: st.section, comp: S.sel.comp || '' });
         } }, LMS.icon('share', 18), b[0] + ' (CSV)'));
       });
-      out.appendChild(card('Download', dl, 'Opens in Excel or Google Sheets' + (st.cls ? ' - Class ' + st.cls + (st.section || '') : ' - whole selection')));
+      if (ADM.can('export')) out.appendChild(card('Download', dl, 'Opens in Excel or Google Sheets' + (st.cls ? ' - Class ' + st.cls + (st.section || '') : ' - whole selection')));
     }
     load();
   };

@@ -18,7 +18,7 @@
  * ============================================================
  */
 
-var VERSION = '2.0.0';
+var VERSION = '3.0.0';
 var PW_ROUNDS = 200;
 var TOKEN_DAYS = 7;
 var MAX_FAILS = 6;          // wrong passwords before a temporary lock
@@ -31,7 +31,7 @@ var MAX_STAFF_UPLOAD = 12 * 1024 * 1024;
 /*  Schema  (name[:type]   s=text n=number b=boolean j=json)            */
 /* ------------------------------------------------------------------ */
 var SCHEMA = {
-  Users:         'id,role,username,name,cls,section,roll,phone,pass,salt,active:b,mustChange:b,createdAt,lastLogin,guardian',
+  Users:         'id,role,username,name,cls,section,roll,phone,pass,salt,active:b,mustChange:b,createdAt,lastLogin,guardian,scope,homeroom,teaches,desig',
   Subjects:      'id,cls,name',
   Materials:     'id,cls,subject,title,kind,url,body,createdBy,createdAt',
   Assignments:   'id,cls,subject,title,body,due,maxMarks:n,url,createdBy,createdAt,rubric:j',
@@ -45,6 +45,7 @@ var SCHEMA = {
   Settings:      'key,value',
   QBank:         'id,cls,subject,chapter,level,t,q,o:j,a,e,m:n,img,createdBy,createdAt',
   Doubts:        'id,cls,subject,studentId,title,body,createdAt,status,answer,answeredBy,answeredAt',
+  Issues:        'id,title,body,area,severity,status,by,byName,role,createdAt,note,updatedAt',
   Log:           'ts,user,action,detail'
 };
 var COLS = {};
@@ -64,10 +65,66 @@ var DEFAULT_SETTINGS = {
   loginHelp: 'Forgot your password? Meet your class teacher.'
 };
 
-var STAFF = ['admin', 'teacher'];
+var ROLES_STAFF = ['admin', 'hm', 'teacher1', 'teacher2', 'developer', 'tester'];
+var STAFF = ROLES_STAFF;
 var ADMIN = ['admin'];
 var STUDENT = ['student'];
-var ALLROLES = ['admin', 'teacher', 'student'];
+var ALLROLES = ROLES_STAFF.concat(['student']);
+
+/* ------------------------------------------------------------------ */
+/*  Roles and privileges  (single source of truth: the app reads these) */
+/* ------------------------------------------------------------------ */
+var ROLE_LABEL = { admin: 'Super Admin', hm: 'HM / AHM', teacher1: 'Teacher (Grade 1)', teacher2: 'Teacher (Grade 2)', developer: 'Developer', tester: 'Tester', student: 'Student' };
+var ALLCAPS = ['view', 'users', 'pwreset', 'content', 'qbank', 'notice', 'attendance', 'marks', 'grade', 'doubts', 'timetable', 'subjects',
+               'reports', 'analytics', 'export', 'settings', 'log', 'raw', 'issue.add', 'issue.view', 'issue.manage'];
+var CAPS = {
+  admin:     ['*'],
+  hm:        ['view', 'users', 'pwreset', 'content', 'qbank', 'notice', 'attendance', 'marks', 'grade', 'doubts', 'timetable', 'subjects', 'reports', 'analytics', 'export', 'issue.add'],
+  teacher1:  ['view', 'pwreset', 'content', 'qbank', 'notice', 'attendance', 'marks', 'grade', 'doubts', 'reports', 'analytics', 'export', 'issue.add'],
+  teacher2:  ['view', 'attendance', 'marks', 'grade', 'doubts', 'reports', 'issue.add'],
+  developer: ['view', 'reports', 'analytics', 'settings', 'log', 'raw', 'issue.add', 'issue.view', 'issue.manage'],
+  tester:    ['view', 'reports', 'analytics', 'issue.add', 'issue.view']
+};
+var ROLE_INFO = {
+  admin: { summary: 'Runs the whole school system.',
+    can: ['Everything below, for every class and both compartments', 'Create, edit, disable and delete any account, including HM / AHM, Developers and Testers', 'School settings, audit log, raw data and system health'],
+    cannot: [] },
+  hm: { summary: 'Heads of the school (HM and AHM). Full control of their own compartment (Primary, Secondary or both, as set by the Super Admin).',
+    can: ['Add students and teachers of their compartment, reset passwords, disable accounts', 'Decide each teacher\'s grade (1 or 2), class-teacher classes and subjects', 'Timetable, subjects, notices (school-wide when they cover both compartments)', 'See and manage all content, attendance, marks, question bank and student questions of the compartment', 'Progress reports, Insights and CSV downloads for the compartment'],
+    cannot: ['Create or change HM, Super Admin, Developer or Tester accounts', 'Anything in the other compartment', 'School settings, audit log or raw data'] },
+  teacher1: { summary: 'Experienced teacher who knows the system. Full control of their own subjects and their own class.',
+    can: ['Create, edit and delete materials, homework, quizzes and question-bank items for the classes and subjects given to them', 'Post notices for their classes', 'Grade homework, enter marks and answer student questions for their subjects', 'As class teacher: take attendance, view progress reports, reset passwords of their class students', 'Insights and CSV downloads for their class students'],
+    cannot: ['Add or delete students or staff', 'Touch other teachers\' subjects or other classes', 'School settings, timetable, audit log'] },
+  teacher2: { summary: 'Teacher who is new to the system. A safe, limited set of tools.',
+    can: ['See the content of their classes', 'Grade homework and enter marks for their subjects', 'Answer student questions in their subjects', 'As class teacher: take attendance and view progress reports of their class students'],
+    cannot: ['Create, edit or delete materials, homework, quizzes, question bank or notices', 'Reset passwords, add or delete anyone', 'Insights, CSV downloads, settings'] },
+  developer: { summary: 'Technical caretaker. Fixes raw data and watches the system; does not run the school day to day.',
+    can: ['Raw data tools: view and correct any table (every change is logged, sign-in fields are protected)', 'School settings, audit log, cache refresh and system health', 'Bug reports: see and update them', 'Read-only view of every screen'],
+    cannot: ['Edit passwords, usernames or roles, or touch Super Admin accounts', 'Create or delete students, content, marks or attendance from the normal screens'] },
+  tester: { summary: 'Tries the system and reports problems. Can look at everything but cannot change anything.',
+    can: ['Read-only view of every screen and report', 'Report bugs and follow their status'],
+    cannot: ['Change any data', 'See students\' phone numbers or guardian names', 'Download CSV files'] }
+};
+var COMMON_ACTIONS = { me: 1, changePassword: 1, 'subjects.list': 1, 'roles.info': 1 };
+var ACTION_CAP = {
+  'stats': 'view', 'users.list': 'view', 'users.profile': 'view', 'users.save': 'users', 'users.bulk': 'users', 'users.reset': 'pwreset', 'users.delete': 'users',
+  'submissions.list': 'view', 'submissions.grade': 'grade', 'quizzes.results': 'view',
+  'attendance.get': 'view', 'attendance.save': 'attendance', 'attendance.report': 'view',
+  'marks.exams': 'view', 'marks.sheet': 'view', 'marks.save': 'marks',
+  'settings.get': 'settings', 'settings.save': 'settings', 'log.list': 'log',
+  'qbank.list': 'view', 'qbank.save': 'qbank', 'qbank.del': 'qbank', 'qbank.pick': 'content',
+  'doubts.list': 'view', 'doubts.answer': 'doubts', 'doubts.del': 'doubts',
+  'report.student': 'reports', 'report.class': 'reports', 'analytics.overview': 'analytics', 'export.csv': 'export',
+  'upload': 'content|notice',
+  'raw.tables': 'raw', 'raw.rows': 'raw', 'raw.update': 'raw', 'raw.insert': 'raw', 'raw.delete': 'raw', 'cache.flush': 'raw', 'health': 'raw',
+  'issues.add': 'issue.add', 'issues.list': 'issue.view', 'issues.update': 'issue.manage'
+};
+function capsOf(u) { var c = CAPS[u.role]; return c ? (c[0] === '*' ? ALLCAPS.slice() : c.slice()) : []; }
+function can(u, cap) {
+  var c = CAPS[u.role]; if (!c) return false;
+  if (c[0] === '*') return true;
+  return String(cap).split('|').some(function (x) { return c.indexOf(x) >= 0; });
+}
 
 /* ------------------------------------------------------------------ */
 /*  Errors & response                                                   */
@@ -101,13 +158,18 @@ function doPost(e) {
 }
 
 function dispatch(p) {
-  _cache = {}; _ss = null; _primary = null;
+  _cache = {}; _ss = null; _primary = null; _viewer = null; _scopeC = null;
   var def = ACTIONS[p.action];
   if (!def) throw new ApiError('Unknown action: ' + p.action, 'bad');
   var user = null;
   if (def.roles) {
     user = authUser(p.token);
     if (def.roles.indexOf(user.role) < 0) throw new ApiError('You are not allowed to do this', 'forbidden');
+    _viewer = user;
+    if (user.role !== 'student' && user.role !== 'admin' && !COMMON_ACTIONS[p.action]) {      // staff roles: every action needs a privilege
+      var need_ = ACTION_CAP[p.action];
+      if (!need_ || !can(user, need_)) throw new ApiError('Your role (' + (ROLE_LABEL[user.role] || user.role) + ') is not allowed to do this', 'forbidden');
+    }
   }
   if (def.write) {
     var lock = LockService.getScriptLock();
@@ -320,7 +382,11 @@ function setup() {
   var oldCls = rows('Settings').filter(function (r) { return r.key === 'classes' && r.value === '6,7,8,9,10'; })[0];
   if (oldCls) { oldCls.value = DEFAULT_SETTINGS.classes; update('Settings', oldCls); }   // v1 -> v2: add Primary classes 1-5
 
+  var moved = 0;                                          // v2 -> v3: the single 'teacher' role became Teacher Grade 1 (same powers until you narrow them)
+  rows('Users').forEach(function (x) { if (x.role === 'teacher') { x.role = 'teacher1'; x.homeroom = '*'; x.teaches = '*'; update('Users', x); moved++; } });
+
   var msg = 'Sheet: ' + _ss.getUrl();
+  if (moved) msg += '\n' + moved + ' existing teacher account(s) were upgraded to Teacher (Grade 1) with access to all classes - narrow them in People > Edit.';
   var hasAdmin = rows('Users').some(function (u) { return u.role === 'admin'; });
   if (!hasAdmin) {
     var pw = randomPassword() + randomPassword();
@@ -390,18 +456,96 @@ function primarySet() {
 }
 function compOf(cls) { return primarySet()[S(cls)] ? 'primary' : 'secondary'; }
 function inComp(cls, comp) { return !comp || cls === 'ALL' || compOf(cls) === comp; }
-function pubUser(u) {
-  return { id: u.id, role: u.role, username: u.username, name: u.name, cls: u.cls, section: u.section,
-           roll: u.roll, phone: u.phone, guardian: u.guardian || '', comp: u.role === 'student' ? compOf(u.cls) : '',
-           active: u.active, mustChange: u.mustChange, lastLogin: u.lastLogin };
+/* ------------------------------------------------------------------ */
+/*  Scope: WHICH classes / subjects / students a staff user may touch    */
+/*    admin, developer, tester : everything (developer/tester read-only)  */
+/*    hm        : every class of their compartment(s)                     */
+/*    teacher1/2: homeroom = classes they are class teacher of ("10",     */
+/*                "10-A"), teaches = "10:Maths;9:Science";  "*" = all     */
+/* ------------------------------------------------------------------ */
+var _viewer = null, _scopeC = null;
+function parseList(s) { return S(s).split(/[;,]/).map(S).filter(Boolean); }
+function uniq(a) { var seen = {}; return a.filter(function (x) { if (seen[x]) return false; seen[x] = 1; return true; }); }
+function scopeOf(u) {
+  if (_scopeC && _scopeC.id === u.id && _scopeC.role === u.role) return _scopeC;
+  var sc = { id: u.id, role: u.role, all: false, comps: {}, home: [], teach: [], homeAll: false, teachAll: false };
+  if (u.role === 'admin' || u.role === 'developer' || u.role === 'tester') sc.all = true;
+  else if (u.role === 'hm') {
+    var s = S(u.scope).toLowerCase();
+    if (s === 'both' || s === 'all') { sc.comps.primary = 1; sc.comps.secondary = 1; }
+    else if (s === 'primary' || s === 'secondary') sc.comps[s] = 1;
+  } else if (u.role === 'teacher1' || u.role === 'teacher2') {
+    parseList(u.homeroom).forEach(function (t) {
+      if (t === '*') { sc.homeAll = true; return; }
+      var i = t.lastIndexOf('-'); sc.home.push(i > 0 ? { cls: t.slice(0, i), sec: t.slice(i + 1).toUpperCase() } : { cls: t, sec: '' });
+    });
+    parseList(u.teaches).forEach(function (t) {
+      if (t === '*') { sc.teachAll = true; return; }
+      var i = t.indexOf(':'); if (i > 0) sc.teach.push({ cls: t.slice(0, i), subj: S(t.slice(i + 1)).toLowerCase(), name: S(t.slice(i + 1)) });
+    });
+  }
+  _scopeC = sc; return sc;
+}
+function compOK(sc, cls) { return !!sc.comps[compOf(cls)]; }
+function classAllowed(u, cls) {                       // may see this class's content
+  cls = S(cls); if (cls === 'ALL') return true;
+  var sc = scopeOf(u); if (sc.all) return true;
+  if (u.role === 'hm') return compOK(sc, cls);
+  if (sc.homeAll || sc.teachAll) return true;
+  return sc.home.some(function (h) { return h.cls === cls; }) || sc.teach.some(function (t) { return t.cls === cls; });
+}
+function homeAllowed(u, cls, sec) {                   // class-teacher level: all students of that class / section
+  var sc = scopeOf(u); if (sc.all) return true;
+  if (u.role === 'hm') return compOK(sc, cls);
+  if (sc.homeAll) return true;
+  sec = S(sec).toUpperCase();
+  return sc.home.some(function (h) { return h.cls === S(cls) && (!h.sec || h.sec === sec); });
+}
+function canTeach(u, cls, subject) {                  // may create / grade / enter marks for this class + subject
+  cls = S(cls);
+  var sc = scopeOf(u); if (sc.all) return true;
+  if (u.role === 'hm') return compOK(sc, cls);
+  if (sc.teachAll) return true;
+  subject = S(subject).toLowerCase();
+  if (!subject) return sc.homeAll || sc.home.some(function (h) { return h.cls === cls; });
+  return sc.teach.some(function (t) { return t.cls === cls && t.subj === subject; });
+}
+function viewStudent(u, st) {                         // may see this student at all
+  var sc = scopeOf(u); if (sc.all) return true;
+  if (u.role === 'hm') return compOK(sc, st.cls);
+  return homeAllowed(u, st.cls, st.section) || sc.teachAll || sc.teach.some(function (t) { return t.cls === st.cls; });
+}
+function homeStudent(u, st) { return homeAllowed(u, st.cls, st.section); }
+function homeClass(u, cls) { var sc = scopeOf(u); return sc.all || (u.role === 'hm' && compOK(sc, cls)) || sc.homeAll || sc.home.some(function (h) { return h.cls === S(cls); }); }
+function doubtVisible(u, d) { return canTeach(u, d.cls, d.subject) || homeClass(u, d.cls); }
+function forbid(msg) { return new ApiError(msg || 'You are not allowed to do this', 'forbidden'); }
+function scopeInfo(u) {
+  var sc = scopeOf(u);
+  return { all: sc.all, comps: Object.keys(sc.comps), homeAll: sc.homeAll, teachAll: sc.teachAll,
+           home: sc.home.map(function (h) { return h.cls + (h.sec ? '-' + h.sec : ''); }),
+           teaches: sc.teach.map(function (t) { return { cls: t.cls, subject: t.name }; }) };
 }
 
-function createUserRecord(d, password, mustChange) {
+function pubUser(u) {
+  var hide = !!(_viewer && _viewer.role === 'tester' && u.role === 'student');     // testers never see contact details
+  return { id: u.id, role: u.role, username: u.username, name: u.name, cls: u.cls, section: u.section,
+           roll: u.roll, phone: hide ? '' : u.phone, guardian: hide ? '' : (u.guardian || ''), comp: u.role === 'student' ? compOf(u.cls) : '',
+           scope: u.scope || '', homeroom: u.homeroom || '', teaches: u.teaches || '', desig: u.desig || '',
+           active: u.active, mustChange: u.mustChange, lastLogin: u.lastLogin };
+}
+function selfUser(u) {
+  var o = pubUser(u);
+  if (u.role !== 'student') { o.caps = capsOf(u); o.label = ROLE_LABEL[u.role]; o.sc = scopeInfo(u); o.creatable = ASSIGNABLE[u.role] || []; }
+  return o;
+}
+
+function createUserRecord(d, password, mustChange, actor) {
   var role = S(d.role);
   if (ALLROLES.indexOf(role) < 0) throw new ApiError('Invalid role', 'bad');
   var name = clip(need(d.name, 'Name is required'), 80);
   var cls = S(d.cls), section = S(d.section).toUpperCase(), roll = S(d.roll);
   if (role === 'student') need(cls, 'Class is required for a student');
+  if (actor && actor.role !== 'admin' && ROLES_STAFF.indexOf(role) >= 0 && !isTeacherRole(role)) throw forbid('Your role cannot create this kind of account');
   var username = S(d.username).toLowerCase().replace(/\s+/g, '');
   if (!username) {
     if (role === 'student' && roll) username = (cls + section + (roll.length < 2 ? '0' + roll : roll)).toLowerCase().replace(/\s+/g, '');
@@ -410,7 +554,8 @@ function createUserRecord(d, password, mustChange) {
   if (!/^[a-z0-9._@-]{3,40}$/.test(username)) throw new ApiError('Username: 3-40 letters/digits (. _ - @ allowed)', 'bad');
   if (rows('Users').some(function (x) { return x.username === username; })) throw new ApiError('Username already exists: ' + username, 'dup');
   var u = { id: newId(), role: role, username: username, name: name, cls: role === 'student' ? cls : '', section: role === 'student' ? section : '',
-            roll: roll, phone: clip(d.phone, 20), guardian: clip(d.guardian, 80), active: true, createdAt: now(), lastLogin: '' };
+            roll: roll, phone: clip(d.phone, 20), guardian: clip(d.guardian, 80), active: true, createdAt: now(), lastLogin: '', scope: '', homeroom: '', teaches: '', desig: '' };
+  if (actor) applyStaffFields(u, d, actor);
   setPassword(u, password, mustChange !== false);
   insert('Users', u);
   return u;
@@ -438,7 +583,7 @@ def('login', null, false, function (p) {   // no global lock: many students can 
   }
   if (!u.active) throw new ApiError('This account is disabled. Contact the school.', 'login');
   cache.remove(key);
-  var token = signToken(u), out = pubUser(u);
+  var token = signToken(u), out = selfUser(u);
   var lock = LockService.getScriptLock();            // "last login" is cosmetic: skip it if the server is busy
   if (lock.tryLock(300)) {
     try { out.lastLogin = touchLogin(u); } catch (e) {} finally { lock.releaseLock(); }
@@ -460,7 +605,7 @@ function touchLogin(u) {
 function rowsFresh(t) { delete _cache[t]; var sh = sheet(t), saved = NOCACHE[t]; NOCACHE[t] = 1; try { return rows(t); } finally { if (!saved) delete NOCACHE[t]; delete _cache[t]; } }
 
 /* ---- every signed-in user --------------------------------------- */
-def('me', ALLROLES, false, function (p, u) { return { user: pubUser(u), config: publicConfig() }; });
+def('me', ALLROLES, false, function (p, u) { return { user: selfUser(u), config: publicConfig() }; });
 
 def('changePassword', ALLROLES, true, function (p, u) {
   var min = u.role === 'student' ? 6 : 8;
@@ -471,7 +616,7 @@ def('changePassword', ALLROLES, true, function (p, u) {
   setPassword(u, np, false);
   update('Users', u);
   logEvent(u, 'password.change', u.username);
-  return { token: signToken(u), user: pubUser(u) };
+  return { token: signToken(u), user: selfUser(u) };
 });
 
 def('subjects.list', ALLROLES, false, function (p, u) {
@@ -754,41 +899,111 @@ function nameMap() { var m = {}; rows('Users').forEach(function (u) { m[u.id] = 
 
 /* ---- stats ------------------------------------------------------- */
 def('stats', STAFF, false, function (p, u) {
-  var comp = S(p.comp), users = rowsFresh('Users'), allStudents = users.filter(function (x) { return x.role === 'student' && x.active; });
+  var comp = S(p.comp), users = rowsFresh('Users');
+  var allStudents = users.filter(function (x) { return x.role === 'student' && x.active && viewStudent(u, x); });
   var students = allStudents.filter(function (x) { return inComp(x.cls, comp); });
   var byClass = {};
   students.forEach(function (s) { var k = s.cls + (s.section ? '-' + s.section : ''); byClass[k] = (byClass[k] || 0) + 1; });
-  var subs = rows('Submissions'), nm = {}, asg = {};
+  var nm = {}, asg = {};
   users.forEach(function (x) { nm[x.id] = x; });
   rows('Assignments').forEach(function (a) { asg[a.id] = a; });
-  subs = subs.filter(function (s) { return !comp || (nm[s.studentId] && inComp(nm[s.studentId].cls, comp)); });
+  var subs = rows('Submissions').filter(function (s) { var x = nm[s.studentId]; return x && x.role === 'student' && viewStudent(u, x) && inComp(x.cls, comp); });
   var pending = subs.filter(function (s) { return s.marks === null; });
   var recent = subs.slice().sort(function (a, b) { return a.submittedAt < b.submittedAt ? 1 : -1; }).slice(0, 8).map(function (s) {
-    return { id: s.id, assignmentId: s.assignmentId, student: nm[s.studentId] ? nm[s.studentId].name : '(removed)', cls: nm[s.studentId] ? nm[s.studentId].cls + nm[s.studentId].section : '',
+    return { id: s.id, assignmentId: s.assignmentId, student: nm[s.studentId].name, cls: nm[s.studentId].cls + nm[s.studentId].section,
              assignment: asg[s.assignmentId] ? asg[s.assignmentId].title : '(deleted)', at: s.submittedAt, graded: s.marks !== null };
   });
-  var t = today(), todays = rows('Attendance').filter(function (a) { return a.date === t && inComp(a.cls, comp); });
-  var n = nowMin();
+  var t = today(), todays = rows('Attendance').filter(function (a) { return a.date === t && inComp(a.cls, comp) && classAllowed(u, a.cls); });
+  var n = nowMin(), vis = function (c) { return inComp(c, comp) && classAllowed(u, c); };
+  var staff = null;
+  if (u.role === 'admin') { staff = {}; users.forEach(function (x) { if (x.role !== 'student' && x.active) staff[x.role] = (staff[x.role] || 0) + 1; }); }
   return {
     comp: comp, byComp: { primary: allStudents.filter(function (x) { return compOf(x.cls) === 'primary'; }).length, secondary: allStudents.filter(function (x) { return compOf(x.cls) === 'secondary'; }).length },
-    openDoubts: rows('Doubts').filter(function (d) { return d.status !== 'answered' && inComp(d.cls, comp); }).length,
-    students: students.length, teachers: users.filter(function (x) { return x.role === 'teacher' && x.active; }).length,
+    openDoubts: rows('Doubts').filter(function (d) { return d.status !== 'answered' && inComp(d.cls, comp) && doubtVisible(u, d); }).length,
+    students: students.length,
+    teachers: (u.role === 'admin' || u.role === 'hm') ? users.filter(function (x) { return (x.role === 'teacher1' || x.role === 'teacher2') && x.active; }).length : 0,
+    staff: staff,
     byClass: byClass,
-    assignments: rows('Assignments').filter(function (a) { return inComp(a.cls, comp); }).length, activeAssignments: rows('Assignments').filter(function (a) { return inComp(a.cls, comp) && (!a.due || a.due >= n); }).length,
+    assignments: rows('Assignments').filter(function (a) { return vis(a.cls); }).length, activeAssignments: rows('Assignments').filter(function (a) { return vis(a.cls) && (!a.due || a.due >= n); }).length,
     pendingGrading: pending.length,
-    quizzes: rows('Quizzes').filter(function (q) { return inComp(q.cls, comp); }).length, openQuizzes: rows('Quizzes').filter(function (q) { return inComp(q.cls, comp) && quizStatus(q) === 'open'; }).length,
-    materials: rows('Materials').filter(function (m) { return inComp(m.cls, comp); }).length,
+    quizzes: rows('Quizzes').filter(function (q) { return vis(q.cls); }).length, openQuizzes: rows('Quizzes').filter(function (q) { return vis(q.cls) && quizStatus(q) === 'open'; }).length,
+    materials: rows('Materials').filter(function (m) { return vis(m.cls); }).length,
     attendanceToday: { marked: todays.length, present: todays.filter(function (a) { return a.status !== 'A'; }).length },
     recent: recent, today: t
   };
 });
 
 /* ---- users ------------------------------------------------------- */
+var ASSIGNABLE = { admin: ALLROLES, hm: ['student', 'teacher1', 'teacher2'] };
+function isTeacherRole(r) { return r === 'teacher1' || r === 'teacher2'; }
+function teacherClasses(t) {                         // classes a teacher is attached to; star = unrestricted
+  var out = [], star = false;
+  parseList(t.homeroom).forEach(function (x) { if (x === '*') star = true; else out.push(x.split('-')[0]); });
+  parseList(t.teaches).forEach(function (x) { if (x === '*') star = true; else out.push(x.split(':')[0]); });
+  return { star: star, list: uniq(out) };
+}
+function canManage(actor, x) {                        // may actor edit / disable / delete this account?
+  if (actor.role === 'admin') return true;
+  if (actor.role !== 'hm') return false;
+  var sc = scopeOf(actor);
+  if (x.role === 'student') return compOK(sc, x.cls);
+  if (isTeacherRole(x.role)) { var tc = teacherClasses(x); return !tc.star && tc.list.every(function (c) { return compOK(sc, c); }); }
+  return false;
+}
+function normHome(s, actor) {
+  var out = [], star = false;
+  parseList(s).forEach(function (t) {
+    if (t === '*') { star = true; return; }
+    var m = /^([A-Za-z0-9]{1,6})(?:-([A-Za-z]))?$/.exec(t);
+    if (!m) throw new ApiError('Class-teacher entry "' + t + '" is not valid. Write 10 or 10-A', 'bad');
+    out.push(m[1] + (m[2] ? '-' + m[2].toUpperCase() : ''));
+  });
+  if (star) { if (actor.role !== 'admin') throw forbid('Only the Super Admin can give access to all classes'); return '*'; }
+  return uniq(out).join(';');
+}
+function normTeach(s, actor) {
+  var out = [], star = false;
+  parseList(s).forEach(function (t) {
+    if (t === '*') { star = true; return; }
+    var m = /^([A-Za-z0-9]{1,6}):\s*(.{1,60})$/.exec(t);
+    if (!m) throw new ApiError('Subject entry "' + t + '" is not valid. Write 10:Maths', 'bad');
+    out.push(m[1] + ':' + S(m[2]));
+  });
+  if (star) { if (actor.role !== 'admin') throw forbid('Only the Super Admin can give access to all subjects'); return '*'; }
+  return uniq(out).join(';');
+}
+function applyStaffFields(rec, d, actor) {
+  if (rec.role === 'hm') {
+    if (d.scope !== undefined) {
+      if (actor.role !== 'admin') throw forbid('Only the Super Admin can choose an HM\'s compartment');
+      var s = S(d.scope).toLowerCase();
+      if (['primary', 'secondary', 'both'].indexOf(s) < 0) throw new ApiError('Choose the compartment for the HM / AHM', 'bad');
+      rec.scope = s;
+    }
+    if (d.desig !== undefined) rec.desig = clip(d.desig, 30);
+    if (!rec.scope) throw new ApiError('Choose the compartment for the HM / AHM', 'bad');
+  }
+  if (isTeacherRole(rec.role)) {
+    var sc = scopeOf(actor);
+    var chk = function (str, sep) {
+      if (actor.role !== 'hm') return;
+      parseList(str).forEach(function (t) { var c = t.split(sep)[0]; if (!compOK(sc, c)) throw forbid('You can only assign classes of your own compartment (class ' + c + ')'); });
+    };
+    if (d.homeroom !== undefined) { rec.homeroom = normHome(d.homeroom, actor); chk(rec.homeroom, '-'); }
+    if (d.teaches !== undefined) { rec.teaches = normTeach(d.teaches, actor); chk(rec.teaches, ':'); }
+  }
+}
+function visibleToStaff(u, x) {
+  if (x.role === 'student') return viewStudent(u, x);
+  if (u.role === 'admin' || u.role === 'developer' || u.role === 'tester') return true;
+  return u.role === 'hm' && isTeacherRole(x.role);
+}
 def('users.list', STAFF, false, function (p, u) {
   var q = S(p.q).toLowerCase(), role = S(p.role), cls = S(p.cls), sec = S(p.section), comp = S(p.comp);
-  if (u.role !== 'admin') role = 'student';             // teachers only see students
+  if (isTeacherRole(u.role)) role = 'student';                 // teachers only ever see students
   var list = rowsFresh('Users').filter(function (x) {
-    if (role && x.role !== role) return false;
+    if (!visibleToStaff(u, x)) return false;
+    if (role === 'staff') { if (x.role === 'student') return false; } else if (role && x.role !== role) return false;
     if (cls && x.cls !== cls) return false;
     if (sec && x.section !== sec) return false;
     if (comp && x.role === 'student' && compOf(x.cls) !== comp) return false;
@@ -797,7 +1012,7 @@ def('users.list', STAFF, false, function (p, u) {
     return true;
   });
   list.sort(function (a, b) {
-    if (a.role !== b.role) return a.role.localeCompare(b.role);
+    if (a.role !== b.role) return ROLES_STAFF.concat(['student']).indexOf(a.role) - ROLES_STAFF.concat(['student']).indexOf(b.role);
     var ca = parseInt(a.cls, 10) || 0, cb = parseInt(b.cls, 10) || 0;
     if (ca !== cb) return ca - cb;
     if (a.section !== b.section) return a.section.localeCompare(b.section);
@@ -810,36 +1025,54 @@ def('users.list', STAFF, false, function (p, u) {
   return list.map(pubUser);
 });
 
-def('users.save', ADMIN, true, function (p, u) {
-  var d = p.user || {};
+def('users.save', STAFF, true, function (p, u) {
+  var d = p.user || {}, sc = scopeOf(u);
   if (!d.id) {
+    var role = S(d.role) || 'student';
+    if (ALLROLES.indexOf(role) < 0) throw new ApiError('Invalid role', 'bad');
+    if ((ASSIGNABLE[u.role] || []).indexOf(role) < 0) throw forbid('Your role cannot create ' + (ROLE_LABEL[role] || role) + ' accounts');
+    if (role === 'student' && u.role === 'hm' && !compOK(sc, S(d.cls))) throw forbid('You can only add students of your own compartment');
     var pw = S(d.password) || randomPassword();
     if (pw.length < 6) throw new ApiError('Password must be at least 6 characters', 'bad');
-    var nu = createUserRecord(d, pw, true);
+    var nu = createUserRecord(d, pw, true, u);
     logEvent(u, 'user.create', nu.username + ' (' + nu.role + ')');
     return { user: pubUser(nu), password: pw };
   }
-  var x = find('Users', d.id);
+  var x = find('Users', d.id), self = !!x && x.id === u.id;
   if (!x) throw new ApiError('User not found', 'bad');
+  if (!canManage(u, x)) throw forbid('You cannot change this account. Ask the ' + (u.role === 'hm' ? 'Super Admin' : 'HM or Super Admin'));
   if (d.name !== undefined) x.name = clip(need(d.name, 'Name is required'), 80);
   if (x.role === 'student') {
-    if (d.cls !== undefined) x.cls = S(d.cls);
+    if (d.cls !== undefined) { if (u.role === 'hm' && !compOK(sc, S(d.cls))) throw forbid('You can only move students within your own compartment'); x.cls = S(d.cls); }
     if (d.section !== undefined) x.section = S(d.section).toUpperCase();
   }
   if (d.roll !== undefined) x.roll = S(d.roll);
   if (d.phone !== undefined) x.phone = clip(d.phone, 20);
   if (d.guardian !== undefined) x.guardian = clip(d.guardian, 80);
+  if (d.role !== undefined && S(d.role) !== x.role) {
+    var nr = S(d.role);
+    if (self) throw new ApiError('You cannot change your own role', 'bad');
+    if (ALLROLES.indexOf(nr) < 0) throw new ApiError('Invalid role', 'bad');
+    if (u.role === 'hm') {
+      if (!(isTeacherRole(nr) && isTeacherRole(x.role))) throw forbid('You can only switch a teacher between Grade 1 and Grade 2');
+    } else if ((nr === 'student') !== (x.role === 'student')) throw new ApiError('A student account cannot become a staff account (or the reverse). Create a new account instead.', 'bad');
+    if (x.role === 'admin' && rows('Users').filter(function (y) { return y.role === 'admin'; }).length < 2) throw new ApiError('Cannot demote the last Super Admin', 'bad');
+    x.role = nr;
+  }
+  if (!self) applyStaffFields(x, d, u);
+  if (x.role !== 'hm') { x.scope = ''; x.desig = ''; }
+  if (!isTeacherRole(x.role)) { x.homeroom = ''; x.teaches = ''; }
   if (d.active !== undefined) {
-    if (x.id === u.id && !d.active) throw new ApiError('You cannot disable your own account', 'bad');
+    if (self && !d.active) throw new ApiError('You cannot disable your own account', 'bad');
     x.active = !!d.active;
   }
   update('Users', x);
-  logEvent(u, 'user.update', x.username);
+  logEvent(u, 'user.update', x.username + ' (' + x.role + ')');
   return { user: pubUser(x) };
 });
 
-def('users.bulk', ADMIN, true, function (p, u) {
-  var list = p.rows || [], made = [], skipped = [];
+def('users.bulk', STAFF, true, function (p, u) {
+  var list = p.rows || [], made = [], skipped = [], sc = scopeOf(u);
   if (!Array.isArray(list) || !list.length) throw new ApiError('No rows', 'bad');
   if (list.length > 60) throw new ApiError('Maximum 60 students per request (the app sends them in batches automatically)', 'bad');
   var taken = {};
@@ -849,13 +1082,14 @@ def('users.bulk', ADMIN, true, function (p, u) {
     try {
       var cls = S(r.cls), sec = S(r.section).toUpperCase(), roll = S(r.roll);
       need(r.name, 'Name missing'); need(cls, 'Class missing');
+      if (u.role === 'hm' && !compOK(sc, cls)) throw new ApiError('Class ' + cls + ' is not in your compartment', 'forbidden');
       var un = S(r.username).toLowerCase().replace(/\s+/g, '') || (cls + sec + (roll.length < 2 ? '0' + roll : roll)).toLowerCase().replace(/\s+/g, '');
       if (!roll && !S(r.username)) throw new ApiError('Roll number missing', 'bad');
       if (!/^[a-z0-9._@-]{3,40}$/.test(un)) throw new ApiError('Bad username ' + un, 'bad');
       if (taken[un]) throw new ApiError('Username exists: ' + un, 'dup');
       taken[un] = true;
       var pw = randomPassword();
-      var nu = { id: newId() + i, role: 'student', username: un, name: clip(r.name, 80), cls: cls, section: sec, roll: roll, phone: clip(r.phone, 20), guardian: clip(r.guardian, 80), active: true, createdAt: now(), lastLogin: '' };
+      var nu = { id: newId() + i, role: 'student', username: un, name: clip(r.name, 80), cls: cls, section: sec, roll: roll, phone: clip(r.phone, 20), guardian: clip(r.guardian, 80), active: true, createdAt: now(), lastLogin: '', scope: '', homeroom: '', teaches: '', desig: '' };
       setPassword(nu, pw, true);
       records.push(nu);
       made.push({ name: nu.name, cls: cls, section: sec, roll: roll, username: un, password: pw });
@@ -868,9 +1102,11 @@ def('users.bulk', ADMIN, true, function (p, u) {
   return { created: made, skipped: skipped };
 });
 
-def('users.reset', ADMIN, true, function (p, u) {
+def('users.reset', STAFF, true, function (p, u) {
   var x = find('Users', S(p.id));
   if (!x) throw new ApiError('User not found', 'bad');
+  var ok = u.role === 'admin' || (u.role === 'hm' && canManage(u, x)) || (u.role === 'teacher1' && x.role === 'student' && homeAllowed(u, x.cls, x.section));
+  if (!ok) throw forbid(u.role === 'teacher1' ? 'You can reset passwords only for the students of your own class' : 'You cannot reset this account\'s password');
   var pw = S(p.password) || randomPassword();
   if (pw.length < 6) throw new ApiError('Password must be at least 6 characters', 'bad');
   setPassword(x, pw, true);
@@ -880,11 +1116,12 @@ def('users.reset', ADMIN, true, function (p, u) {
   return { username: x.username, password: pw };
 });
 
-def('users.delete', ADMIN, true, function (p, u) {
+def('users.delete', STAFF, true, function (p, u) {
   var x = find('Users', S(p.id));
   if (!x) throw new ApiError('User not found', 'bad');
   if (x.id === u.id) throw new ApiError('You cannot delete your own account', 'bad');
-  if (x.role === 'admin' && rows('Users').filter(function (y) { return y.role === 'admin'; }).length < 2) throw new ApiError('Cannot delete the last admin', 'bad');
+  if (!canManage(u, x)) throw forbid('You cannot delete this account');
+  if (x.role === 'admin' && rows('Users').filter(function (y) { return y.role === 'admin'; }).length < 2) throw new ApiError('Cannot delete the last Super Admin', 'bad');
   removeRows('Users', [x]);
   logEvent(u, 'user.delete', x.username);
   return { ok: true };
@@ -893,6 +1130,7 @@ def('users.delete', ADMIN, true, function (p, u) {
 def('users.profile', STAFF, false, function (p, u) {
   var x = find('Users', S(p.id));
   if (!x || x.role !== 'student') throw new ApiError('Student not found', 'bad');
+  if (!viewStudent(u, x)) throw forbid('This student is not in your classes');
   var asg = where('Assignments', function (a) { return a.cls === x.cls; }), subs = {};
   where('Submissions', function (s) { return s.studentId === x.id; }).forEach(function (s) { subs[s.assignmentId] = s; });
   var attempts = where('Attempts', function (a) { return a.studentId === x.id && a.status !== 'started'; });
@@ -945,32 +1183,51 @@ var CONTENT = {
   quizzes:       { t: 'Quizzes',       fields: ['cls', 'subject', 'title', 'minutes', 'questions', 'openFrom', 'openTill', 'maxAttempts', 'shuffle', 'showAnswers', 'published'], req: ['cls', 'title'], label: 'Quiz' },
   announcements: { t: 'Announcements', fields: ['cls', 'title', 'body', 'pinned'], req: ['cls', 'title'], label: 'Announcement' },
   timetable:     { t: 'Timetable',     fields: ['cls', 'section', 'day', 'period', 'start', 'end', 'subject', 'teacher'], req: ['cls', 'day', 'period'], label: 'Timetable entry' },
-  subjects:      { t: 'Subjects',      fields: ['cls', 'name'], req: ['cls', 'name'], label: 'Subject', roles: ADMIN }
+  subjects:      { t: 'Subjects',      fields: ['cls', 'name'], req: ['cls', 'name'], label: 'Subject' }
 };
+var WRITE_CAP = { materials: 'content', assignments: 'content', quizzes: 'content', announcements: 'notice', timetable: 'timetable', subjects: 'subjects' };
+function gateOK(key, u, cls, subject) {
+  cls = S(cls);
+  if (key === 'announcements') {
+    if (cls.toUpperCase() === 'ALL') { var sc = scopeOf(u); return u.role === 'admin' || (u.role === 'hm' && !!sc.comps.primary && !!sc.comps.secondary); }
+    return classAllowed(u, cls);
+  }
+  if (key === 'timetable' || key === 'subjects') return u.role === 'admin' || (u.role === 'hm' && compOK(scopeOf(u), cls));
+  return canTeach(u, cls, subject);
+}
+function gateContent(key, u, cls, subject) {
+  if (!gateOK(key, u, cls, subject)) throw forbid(key === 'announcements' ? 'You can post notices only for your own classes' : 'You can change this only for the classes and subjects given to you');
+}
 Object.keys(CONTENT).forEach(function (key) {
-  var c = CONTENT[key], roles = c.roles || STAFF;
+  var c = CONTENT[key], wcap = WRITE_CAP[key];
+  if (key !== 'subjects') ACTION_CAP[key + '.list'] = 'view';
+  ACTION_CAP[key + '.save'] = wcap; ACTION_CAP[key + '.del'] = wcap;
   if (key !== 'subjects') def(key + '.list', STAFF, false, function (p, u) {
-    var cls = S(p.cls);
-    var list = where(c.t, function (r) { return !cls || r.cls === cls || r.cls === 'ALL'; });
+    var cls = S(p.cls), mayWrite = can(u, wcap);
+    var list = where(c.t, function (r) { return (!cls || r.cls === cls || r.cls === 'ALL') && classAllowed(u, r.cls); });
+    var tag = function (o, r) { o.canEdit = mayWrite && gateOK(key, u, r.cls, r.subject); return o; };
     if (key === 'assignments') {
       var subs = rows('Submissions');
       list = list.map(function (a) {
         var mine = subs.filter(function (s) { return s.assignmentId === a.id; });
-        a = clean(a); a.submitted = mine.length; a.graded = mine.filter(function (s) { return s.marks !== null; }).length; return a;
+        var o = clean(a); o.submitted = mine.length; o.graded = mine.filter(function (s) { return s.marks !== null; }).length; return tag(o, a);
       });
     } else if (key === 'quizzes') {
       var at = rows('Attempts');
-      list = list.map(function (q) { q = clean(q); q.attempts = at.filter(function (a) { return a.quizId === q.id && a.status !== 'started'; }).length; q.status = quizStatus(q); q.questionCount = (q.questions || []).length; return q; });
-    } else list = list.map(clean);
+      list = list.map(function (q) { var o = clean(q); o.attempts = at.filter(function (a) { return a.quizId === q.id && a.status !== 'started'; }).length; o.status = quizStatus(q); o.questionCount = (o.questions || []).length; return tag(o, q); });
+    } else list = list.map(function (r) { return tag(clean(r), r); });
     if (key === 'timetable') return list.sort(function (a, b) { return a.period - b.period; });
     return list.sort(function (a, b) { return (a.createdAt || '') < (b.createdAt || '') ? 1 : -1; });
   });
-  def(key + '.save', roles, true, function (p, u) {
+  def(key + '.save', STAFF, true, function (p, u) {
     var d = p.item || {}, existing = d.id ? find(c.t, d.id) : null;
     if (d.id && !existing) throw new ApiError(c.label + ' not found', 'bad');
+    if (existing) gateContent(key, u, existing.cls, existing.subject);
     var o = existing || { id: newId(), createdBy: u.id, createdAt: now() };
     c.fields.forEach(function (f) { if (d[f] !== undefined) o[f] = toType(c.t, f, d[f]); });
     c.req.forEach(function (f) { if (!S(o[f]) && o[f] !== 0) throw new ApiError(f + ' is required', 'bad'); });
+    if (key === 'announcements') o.cls = S(o.cls).toUpperCase() === 'ALL' ? 'ALL' : S(o.cls);
+    gateContent(key, u, o.cls, o.subject);
     if (key === 'quizzes') {
       o.questions = checkQuestions(o.questions);
       o.minutes = Math.max(0, Math.round(num(o.minutes, 0)));
@@ -983,7 +1240,6 @@ Object.keys(CONTENT).forEach(function (key) {
       o.rubric = rb.length ? rb : null;
       if (o.rubric) o.maxMarks = Math.round(rb.reduce(function (t, r) { return t + r.m; }, 0) * 100) / 100;
     }
-    if (key === 'announcements') o.cls = S(o.cls).toUpperCase() === 'ALL' ? 'ALL' : S(o.cls);
     if (key === 'materials') {
       o.kind = ['note', 'pdf', 'video', 'link', 'file'].indexOf(o.kind) >= 0 ? o.kind : 'link';
       if (o.url && !/^https:\/\//i.test(o.url)) throw new ApiError('Link must start with https://', 'bad');
@@ -994,9 +1250,10 @@ Object.keys(CONTENT).forEach(function (key) {
     logEvent(u, key + (existing ? '.update' : '.create'), (o.title || o.name || o.day || '') + '');
     return clean(o);
   });
-  def(key + '.del', roles, true, function (p, u) {
+  def(key + '.del', STAFF, true, function (p, u) {
     var x = find(c.t, S(p.id));
     if (!x) throw new ApiError(c.label + ' not found', 'bad');
+    gateContent(key, u, x.cls, x.subject);
     removeRows(c.t, [x]);
     if (key === 'assignments') removeRows('Submissions', where('Submissions', function (s) { return s.assignmentId === x.id; }));
     if (key === 'quizzes') removeRows('Attempts', where('Attempts', function (a) { return a.quizId === x.id; }));
@@ -1009,11 +1266,13 @@ Object.keys(CONTENT).forEach(function (key) {
 def('submissions.list', STAFF, false, function (p, u) {
   var a = find('Assignments', S(p.assignmentId));
   if (!a) throw new ApiError('Assignment not found', 'bad');
+  if (!classAllowed(u, a.cls)) throw forbid('This homework is not in your classes');
   var subs = {};
   where('Submissions', function (s) { return s.assignmentId === a.id; }).forEach(function (s) { subs[s.studentId] = s; });
+  var out = clean(a); out.canGrade = can(u, 'grade') && canTeach(u, a.cls, a.subject);
   return {
-    assignment: clean(a),
-    students: studentsOf(a.cls, '', true).map(function (st) {
+    assignment: out,
+    students: studentsOf(a.cls, '', true).filter(function (st) { return viewStudent(u, st); }).map(function (st) {
       var s = subs[st.id];
       return { id: st.id, name: st.name, section: st.section, roll: st.roll,
                sub: s ? { id: s.id, text: s.text, url: s.url, fileName: s.fileName, submittedAt: s.submittedAt, marks: s.marks, feedback: s.feedback, scores: s.scores || null, late: !!(a.due && s.submittedAt.slice(0, 16) > a.due) } : null };
@@ -1024,6 +1283,7 @@ def('submissions.grade', STAFF, true, function (p, u) {
   var s = find('Submissions', S(p.id));
   if (!s) throw new ApiError('Submission not found', 'bad');
   var a = find('Assignments', s.assignmentId);
+  if (!a || !canTeach(u, a.cls, a.subject)) throw forbid('You can grade only the homework of your own subjects');
   var m = p.marks === '' || p.marks === null || p.marks === undefined ? null : Number(p.marks);
   if (m !== null && (!isFinite(m) || m < 0 || (a && m > a.maxMarks))) throw new ApiError('Marks must be between 0 and ' + (a ? a.maxMarks : 0), 'bad');
   var sc = null;
@@ -1045,24 +1305,30 @@ def('submissions.grade', STAFF, true, function (p, u) {
 def('quizzes.results', STAFF, false, function (p, u) {
   var q = find('Quizzes', S(p.quizId));
   if (!q) throw new ApiError('Quiz not found', 'bad');
+  if (!classAllowed(u, q.cls)) throw forbid('This quiz is not in your classes');
   var nm = nameMap();
-  var list = where('Attempts', function (a) { return a.quizId === q.id && a.status !== 'started'; }).map(function (a) {
+  var list = where('Attempts', function (a) { return a.quizId === q.id && a.status !== 'started' && nm[a.studentId] && viewStudent(u, nm[a.studentId]); }).map(function (a) {
     var s = nm[a.studentId];
-    return { id: a.id, name: s ? s.name : '(removed)', cls: s ? s.cls : '', section: s ? s.section : '', roll: s ? s.roll : '', score: a.score, total: a.total, status: a.status, at: a.submittedAt };
+    return { id: a.id, name: s.name, cls: s.cls, section: s.section, roll: s.roll, score: a.score, total: a.total, status: a.status, at: a.submittedAt };
   }).sort(function (a, b) { return b.score - a.score; });
   var sum = 0; list.forEach(function (r) { sum += r.score; });
   return { quiz: { id: q.id, title: q.title, cls: q.cls }, attempts: list, average: list.length ? Math.round(sum * 10 / list.length) / 10 : null,
-           total: list.length ? list[0].total : 0, notAttempted: studentsOf(q.cls, '', true).length - new Set(list.map(function (r) { return r.name; })).size };
+           total: list.length ? list[0].total : 0, notAttempted: studentsOf(q.cls, '', true).filter(function (s) { return viewStudent(u, s); }).length - new Set(list.map(function (r) { return r.name; })).size };
 });
 
-/* ---- attendance -------------------------------------------------- */
+/* ---- attendance (class teacher / HM / admin) ----------------------- */
+function homeStudents(u, cls, sec) {
+  var all = studentsOf(cls, sec, true), mine = all.filter(function (s) { return homeStudent(u, s); });
+  if (all.length && !mine.length) throw forbid('Only the class teacher can see attendance for this class');
+  return mine;
+}
 def('attendance.get', STAFF, false, function (p, u) {
   var date = S(p.date) || today(), cls = need(p.cls, 'Choose a class'), sec = S(p.section);
-  var existing = {};
+  var existing = {}, st = homeStudents(u, cls, sec);
   where('Attendance', function (a) { return a.date === date && a.cls === cls && (!sec || a.section === sec); }).forEach(function (a) { existing[a.studentId] = a.status; });
   return {
-    date: date,
-    students: studentsOf(cls, sec, true).map(function (s) { return { id: s.id, name: s.name, roll: s.roll, section: s.section, status: existing[s.id] || '' }; }),
+    date: date, canEdit: can(u, 'attendance'),
+    students: st.map(function (s) { return { id: s.id, name: s.name, roll: s.roll, section: s.section, status: existing[s.id] || '' }; }),
     marked: Object.keys(existing).length > 0
   };
 });
@@ -1075,6 +1341,7 @@ def('attendance.save', STAFF, true, function (p, u) {
   recs.forEach(function (r) {
     var st = users[r.studentId];
     if (!st || st.role !== 'student' || ['P', 'A', 'L'].indexOf(r.status) < 0) return;
+    if (!homeStudent(u, st)) throw forbid('You can take attendance only for your own class');
     var ex = have[st.id];
     if (ex) { if (ex.status !== r.status) { ex.status = r.status; ex.markedBy = u.id; upd.push(ex); } }
     else add.push({ date: date, studentId: st.id, status: r.status, cls: st.cls, section: st.section, markedBy: u.id });
@@ -1085,32 +1352,35 @@ def('attendance.save', STAFF, true, function (p, u) {
 });
 def('attendance.report', STAFF, false, function (p, u) {
   var cls = need(p.cls, 'Choose a class'), sec = S(p.section), from = S(p.from) || '0000-00-00', to = S(p.to) || '9999-99-99';
-  var st = studentsOf(cls, sec, true), rep = {};
+  var st = homeStudents(u, cls, sec), rep = {};
   st.forEach(function (s) { rep[s.id] = { id: s.id, name: s.name, roll: s.roll, section: s.section, P: 0, A: 0, L: 0 }; });
   var days = {};
   where('Attendance', function (a) { return a.cls === cls && a.date >= from && a.date <= to && rep[a.studentId]; }).forEach(function (a) { rep[a.studentId][a.status]++; days[a.date] = 1; });
   return { days: Object.keys(days).length, students: st.map(function (s) { var r = rep[s.id], t = r.P + r.A + r.L; r.pct = t ? Math.round((r.P + r.L) * 1000 / t) / 10 : null; return r; }) };
 });
 
-/* ---- marks ------------------------------------------------------- */
+/* ---- marks (subject teacher / class teacher view) ------------------- */
+function marksView(u, cls, subject) { return canTeach(u, cls, subject) || homeClass(u, cls); }
 def('marks.exams', STAFF, false, function (p, u) {
   var cls = S(p.cls), seen = {}, out = [];
-  rows('Marks').filter(function (m) { return !cls || m.cls === cls; }).sort(function (a, b) { return a.date < b.date ? 1 : -1; }).forEach(function (m) { if (!seen[m.exam]) { seen[m.exam] = 1; out.push(m.exam); } });
+  rows('Marks').filter(function (m) { return (!cls || m.cls === cls) && classAllowed(u, m.cls); }).sort(function (a, b) { return a.date < b.date ? 1 : -1; }).forEach(function (m) { if (!seen[m.exam]) { seen[m.exam] = 1; out.push(m.exam); } });
   return out;
 });
 def('marks.sheet', STAFF, false, function (p, u) {
   var cls = need(p.cls, 'Choose a class'), sec = S(p.section), exam = need(p.exam, 'Enter the exam name'), subject = need(p.subject, 'Choose a subject');
+  if (!marksView(u, cls, subject)) throw forbid('You can see marks only for your own subjects and class');
   var ex = {};
   where('Marks', function (m) { return m.cls === cls && m.exam === exam && m.subject === subject; }).forEach(function (m) { ex[m.studentId] = m; });
   var any = null;
   Object.keys(ex).forEach(function (k) { any = ex[k]; });
   return {
-    max: any ? any.max : null, date: any ? any.date : '',
-    students: studentsOf(cls, sec, true).map(function (s) { return { id: s.id, name: s.name, roll: s.roll, section: s.section, marks: ex[s.id] ? ex[s.id].marks : null }; })
+    max: any ? any.max : null, date: any ? any.date : '', canEdit: can(u, 'marks') && canTeach(u, cls, subject),
+    students: studentsOf(cls, sec, true).filter(function (s) { return viewStudent(u, s); }).map(function (s) { return { id: s.id, name: s.name, roll: s.roll, section: s.section, marks: ex[s.id] ? ex[s.id].marks : null }; })
   };
 });
 def('marks.save', STAFF, true, function (p, u) {
   var cls = need(p.cls, 'Class required'), exam = clip(need(p.exam, 'Exam name required'), 60), subject = clip(need(p.subject, 'Subject required'), 60);
+  if (!canTeach(u, cls, subject)) throw forbid('You can enter marks only for your own subjects');
   var max = Number(p.max), date = S(p.date) || today();
   if (!isFinite(max) || max <= 0) throw new ApiError('Enter the maximum marks', 'bad');
   var have = {};
@@ -1118,7 +1388,7 @@ def('marks.save', STAFF, true, function (p, u) {
   var users = nameMap(), upd = [], add = [];
   (p.records || []).forEach(function (r) {
     var st = users[r.studentId];
-    if (!st || st.role !== 'student') return;
+    if (!st || st.role !== 'student' || st.cls !== cls) return;
     var v = (r.marks === '' || r.marks === null || r.marks === undefined) ? null : Number(r.marks);
     if (v !== null && (!isFinite(v) || v < 0 || v > max)) throw new ApiError('Marks for ' + st.name + ' must be between 0 and ' + max, 'bad');
     var ex = have[st.id];
@@ -1132,8 +1402,8 @@ def('marks.save', STAFF, true, function (p, u) {
 });
 
 /* ---- settings ---------------------------------------------------- */
-def('settings.get', ADMIN, false, function () { return settings(); });
-def('settings.save', ADMIN, true, function (p, u) {
+def('settings.get', STAFF, false, function () { return settings(); });
+def('settings.save', STAFF, true, function (p, u) {
   var d = p.settings || {}, have = {};
   rows('Settings').forEach(function (r) { have[r.key] = r; });
   var upd = [], add = [];
@@ -1146,7 +1416,7 @@ def('settings.save', ADMIN, true, function (p, u) {
   logEvent(u, 'settings.save', Object.keys(d).join(','));
   return settings();
 });
-def('log.list', ADMIN, false, function () { return rows('Log').slice(-100).reverse().map(clean); });
+def('log.list', STAFF, false, function () { return rows('Log').slice(-100).reverse().map(clean); });
 
 
 /* ================================================================== */
@@ -1167,8 +1437,8 @@ function bankFilter(p) {
   });
 }
 def('qbank.list', STAFF, false, function (p, u) {
-  var list = bankFilter(p).sort(function (a, b) { return a.createdAt < b.createdAt ? 1 : -1; });
-  var chapters = {}; bankFilter({ cls: p.cls, subject: p.subject }).forEach(function (x) { if (x.chapter) chapters[x.chapter] = (chapters[x.chapter] || 0) + 1; });
+  var list = bankFilter(p).filter(function (x) { return classAllowed(u, x.cls); }).sort(function (a, b) { return a.createdAt < b.createdAt ? 1 : -1; });
+  var chapters = {}; bankFilter({ cls: p.cls, subject: p.subject }).filter(function (x) { return classAllowed(u, x.cls); }).forEach(function (x) { if (x.chapter) chapters[x.chapter] = (chapters[x.chapter] || 0) + 1; });
   var off = Math.max(0, num(p.offset, 0)), lim = Math.min(200, Math.max(1, num(p.limit, 50)));
   return { items: list.slice(off, off + lim).map(bankItem), total: list.length, chapters: chapters };
 });
@@ -1181,10 +1451,12 @@ def('qbank.save', STAFF, true, function (p, u) {
     var cls = S(d.cls), subject = clip(d.subject, 60);
     if (!cls) throw new ApiError('Question ' + (i + 1) + ': class is required', 'bad');
     if (!subject) throw new ApiError('Question ' + (i + 1) + ': subject is required', 'bad');
+    if (!canTeach(u, cls, subject)) throw forbid('Question ' + (i + 1) + ': you can add questions only for your own classes and subjects');
     var q = checkQuestions([d])[0];
     var rec = { cls: cls, subject: subject, chapter: clip(d.chapter, 80), level: LEVELS.indexOf(d.level) >= 0 ? d.level : 'medium',
                 t: q.t, q: q.q, o: q.o || null, a: q.a, e: q.e || '', m: q.m, img: q.img || '' };
     var ex = d.id ? find('QBank', S(d.id)) : null;
+    if (ex && !canTeach(u, ex.cls, ex.subject)) throw forbid('You can change only your own subjects\' questions');
     if (ex) { Object.keys(rec).forEach(function (k) { ex[k] = rec[k]; }); upd.push(ex); }
     else { rec.id = newId() + i; rec.createdBy = u.id; rec.createdAt = t; add.push(rec); }
   });
@@ -1195,13 +1467,14 @@ def('qbank.save', STAFF, true, function (p, u) {
 def('qbank.del', STAFF, true, function (p, u) {
   var ids = {}; (Array.isArray(p.ids) ? p.ids : [p.id]).forEach(function (x) { ids[S(x)] = 1; });
   var gone = where('QBank', function (x) { return ids[x.id]; });
+  gone.forEach(function (x) { if (!canTeach(u, x.cls, x.subject)) throw forbid('You can delete only your own subjects\' questions'); });
   removeRows('QBank', gone);
   logEvent(u, 'qbank.delete', gone.length + ' questions');
   return { deleted: gone.length };
 });
 /* pick random (or chosen) questions to drop into a quiz; questions are COPIED, so later edits to the bank never change a published quiz */
 def('qbank.pick', STAFF, false, function (p, u) {
-  var list = bankFilter(p), count = Math.min(100, Math.max(1, num(p.count, 10)));
+  var list = bankFilter(p).filter(function (x) { return classAllowed(u, x.cls); }), count = Math.min(100, Math.max(1, num(p.count, 10)));
   if (Array.isArray(p.ids) && p.ids.length) { var want = {}; p.ids.forEach(function (x) { want[S(x)] = 1; }); list = list.filter(function (x) { return want[x.id]; }); }
   else {
     for (var i = list.length - 1; i > 0; i--) { var j = Math.floor(Math.random() * (i + 1)), t = list[i]; list[i] = list[j]; list[j] = t; }
@@ -1227,7 +1500,7 @@ def('s.doubtAsk', STUDENT, true, function (p, u) {
 });
 def('doubts.list', STAFF, false, function (p, u) {
   var cls = S(p.cls), st = S(p.status), comp = S(p.comp), nm = nameMap();
-  return where('Doubts', function (d) { return (!cls || d.cls === cls) && (!st || d.status === st) && inComp(d.cls, comp); })
+  return where('Doubts', function (d) { return (!cls || d.cls === cls) && (!st || d.status === st) && inComp(d.cls, comp) && doubtVisible(u, d); })
     .sort(function (a, b) { return a.createdAt < b.createdAt ? 1 : -1; }).slice(0, 150).map(function (d) {
       var x = nm[d.studentId]; var c = clean(d);
       c.student = x ? x.name : '(removed)'; c.section = x ? x.section : ''; c.roll = x ? x.roll : '';
@@ -1237,6 +1510,7 @@ def('doubts.list', STAFF, false, function (p, u) {
 def('doubts.answer', STAFF, true, function (p, u) {
   var d = find('Doubts', S(p.id));
   if (!d) throw new ApiError('Question not found', 'bad');
+  if (!doubtVisible(u, d)) throw forbid('This question is not for your subjects');
   var ans = clip(need(p.answer, 'Write an answer'), 3000);
   d.answer = ans; d.status = 'answered'; d.answeredBy = u.name; d.answeredAt = now();
   update('Doubts', d);
@@ -1245,6 +1519,7 @@ def('doubts.answer', STAFF, true, function (p, u) {
 def('doubts.del', STAFF, true, function (p, u) {
   var d = find('Doubts', S(p.id));
   if (!d) throw new ApiError('Question not found', 'bad');
+  if (!doubtVisible(u, d)) throw forbid('This question is not for your subjects');
   removeRows('Doubts', [d]);
   return { ok: true };
 });
@@ -1289,11 +1564,13 @@ def('s.marks', STUDENT, false, function (p, u) { return marksFor(u.id); });
 def('report.student', STAFF, false, function (p, u) {
   var x = find('Users', S(p.id));
   if (!x || x.role !== 'student') throw new ApiError('Student not found', 'bad');
+  if (!reportStudent(u, x)) throw forbid('You can open progress reports only for the students of your own class');
   return studentReport(x);
 });
 
 /* one pass over the tables -> a summary row per student (used by class report, at-risk list and CSV) */
 function classRows(students) {
+  var hide = !!(_viewer && _viewer.role === 'tester');
   var ids = {}; students.forEach(function (s) { ids[s.id] = 1; });
   var n = nowMin(), marks = {}, subs = {}, att = {}, quiz = {}, qmax = {};
   rows('Marks').forEach(function (m) { if (ids[m.studentId] && m.marks !== null) { var k = marks[m.studentId] = marks[m.studentId] || { g: 0, m: 0 }; k.g += m.marks; k.m += m.max; } });
@@ -1311,7 +1588,7 @@ function classRows(students) {
     var e = attFor(s.id), asg = asgByCls[s.cls] || [], mine = subs[s.id] || {}, done = 0, missing = 0;
     asg.forEach(function (a) { if (mine[a.id]) done++; else if (a.due && a.due < n) missing++; });
     var mk = marks[s.id], qz = quiz[s.id];
-    var r = { id: s.id, name: s.name, cls: s.cls, section: s.section, roll: s.roll, guardian: s.guardian || '', phone: s.phone,
+    var r = { id: s.id, name: s.name, cls: s.cls, section: s.section, roll: s.roll, guardian: hide ? '' : (s.guardian || ''), phone: hide ? '' : s.phone,
               attPct: e.s.total >= 1 ? e.s.pct : null, attDays: e.s.total, marksPct: mk ? pct(mk.g, mk.m) : null,
               asgTotal: asg.length, asgDone: done, asgMissing: missing, quizAvg: qz ? Math.round(qz.t * 1000 / qz.c) / 10 : null, lastLogin: s.lastLogin || '' };
     var why = [];
@@ -1322,21 +1599,22 @@ function classRows(students) {
     return r;
   });
 }
-function scopeStudents(p) {
+function reportStudent(u, x) { var sc = scopeOf(u); return sc.all || (u.role === 'hm' ? compOK(sc, x.cls) : homeAllowed(u, x.cls, x.section)); }
+function scopeStudents(p, u) {
   var cls = S(p.cls), sec = S(p.section), comp = S(p.comp);
-  return rowsFresh('Users').filter(function (x) { return x.role === 'student' && x.active && (!cls || x.cls === cls) && (!sec || x.section === sec) && inComp(x.cls, comp); }).sort(function (a, b) {
+  return rowsFresh('Users').filter(function (x) { return x.role === 'student' && x.active && (!cls || x.cls === cls) && (!sec || x.section === sec) && inComp(x.cls, comp) && reportStudent(u, x); }).sort(function (a, b) {
     var ca = parseInt(a.cls, 10) || 0, cb = parseInt(b.cls, 10) || 0;
     if (ca !== cb) return ca - cb; if (a.section !== b.section) return a.section.localeCompare(b.section); return byRoll(a, b);
   });
 }
 def('report.class', STAFF, false, function (p, u) {
-  var st = scopeStudents(p);
+  var st = scopeStudents(p, u);
   if (st.length > 600) throw new ApiError('Choose a class first', 'bad');
   return { rows: classRows(st) };
 });
 
 def('analytics.overview', STAFF, false, function (p, u) {
-  var st = scopeStudents(p), ids = {}; st.forEach(function (s) { ids[s.id] = s; });
+  var st = scopeStudents(p, u), ids = {}; st.forEach(function (s) { ids[s.id] = s; });
   var out = { students: st.length };
   // attendance trend (last 14 marked days)
   var days = {};
@@ -1380,39 +1658,149 @@ function toCsv(head, list) { return [head].concat(list).map(function (r) { retur
 def('export.csv', STAFF, false, function (p, u) {
   var kind = S(p.kind), cls = S(p.cls), sec = S(p.section), stamp = today();
   if (kind === 'students') {
-    var st = scopeStudents(p);
+    var st = scopeStudents(p, u);
     return { filename: 'students-' + (cls || 'all') + '-' + stamp + '.csv', csv: toCsv(['Class', 'Section', 'Roll', 'Name', 'Username', 'Guardian', 'Phone', 'Last login'],
       st.map(function (s) { return [s.cls, s.section, s.roll, s.name, s.username, s.guardian || '', s.phone, s.lastLogin]; })) };
   }
   if (kind === 'classReport') {
-    var cr = classRows(scopeStudents(p));
+    var cr = classRows(scopeStudents(p, u));
     return { filename: 'class-report-' + (cls || 'all') + '-' + stamp + '.csv', csv: toCsv(['Class', 'Section', 'Roll', 'Name', 'Attendance %', 'Days marked', 'Marks %', 'Tasks done', 'Tasks total', 'Tasks missing', 'Quiz avg %', 'Needs attention'],
       cr.map(function (r) { return [r.cls, r.section, r.roll, r.name, r.attPct, r.attDays, r.marksPct, r.asgDone, r.asgTotal, r.asgMissing, r.quizAvg, r.risk.join('; ')]; })) };
   }
   if (kind === 'marks') {
-    var ids = {}; scopeStudents(p).forEach(function (s) { ids[s.id] = s; });
+    var ids = {}; scopeStudents(p, u).forEach(function (s) { ids[s.id] = s; });
     var ex = S(p.exam), sj = S(p.subject);
     var list = rows('Marks').filter(function (m) { return ids[m.studentId] && (!ex || m.exam === ex) && (!sj || m.subject === sj); }).map(function (m) { var s = ids[m.studentId]; return [s.cls, s.section, s.roll, s.name, m.exam, m.subject, m.marks, m.max, m.date]; });
     return { filename: 'marks-' + (cls || 'all') + '-' + stamp + '.csv', csv: toCsv(['Class', 'Section', 'Roll', 'Name', 'Exam', 'Subject', 'Marks', 'Max', 'Date'], list) };
   }
   if (kind === 'attendance') {
     var c2 = need(cls, 'Choose a class'), from = S(p.from) || '0000-00-00', to = S(p.to) || '9999-99-99';
-    var stu = scopeStudents(p), rep = {}; stu.forEach(function (s) { rep[s.id] = { P: 0, A: 0, L: 0 }; });
+    var stu = scopeStudents(p, u), rep = {}; stu.forEach(function (s) { rep[s.id] = { P: 0, A: 0, L: 0 }; });
     rows('Attendance').forEach(function (a) { if (rep[a.studentId] && a.date >= from && a.date <= to) rep[a.studentId][a.status]++; });
     return { filename: 'attendance-' + c2 + (sec || '') + '-' + stamp + '.csv', csv: toCsv(['Class', 'Section', 'Roll', 'Name', 'Present', 'Absent', 'Late', 'Attendance %'],
       stu.map(function (s) { var r = rep[s.id], t = r.P + r.A + r.L; return [s.cls, s.section, s.roll, s.name, r.P, r.A, r.L, t ? pct(r.P + r.L, t) : '']; })) };
   }
   if (kind === 'quiz') {
     var q = find('Quizzes', S(p.quizId)); if (!q) throw new ApiError('Quiz not found', 'bad');
+    if (!classAllowed(u, q.cls)) throw forbid('This quiz is not in your classes');
     var nm = nameMap();
-    var at = where('Attempts', function (a) { return a.quizId === q.id && a.status !== 'started'; }).map(function (a) { var s = nm[a.studentId] || {}; return [s.cls, s.section, s.roll, s.name, a.score, a.total, a.status]; });
+    var at = where('Attempts', function (a) { return a.quizId === q.id && a.status !== 'started' && nm[a.studentId] && reportStudent(u, nm[a.studentId]); }).map(function (a) { var s = nm[a.studentId] || {}; return [s.cls, s.section, s.roll, s.name, a.score, a.total, a.status]; });
     return { filename: 'quiz-' + stamp + '.csv', csv: toCsv(['Class', 'Section', 'Roll', 'Name', 'Score', 'Out of', 'Status'], at) };
   }
   if (kind === 'assignment') {
     var a2 = find('Assignments', S(p.assignmentId)); if (!a2) throw new ApiError('Assignment not found', 'bad');
+    if (!classAllowed(u, a2.cls)) throw forbid('This homework is not in your classes');
     var sb = {}; where('Submissions', function (s) { return s.assignmentId === a2.id; }).forEach(function (s) { sb[s.studentId] = s; });
     return { filename: 'assignment-' + stamp + '.csv', csv: toCsv(['Class', 'Section', 'Roll', 'Name', 'Status', 'Submitted at', 'Marks', 'Out of', 'Feedback'],
-      studentsOf(a2.cls, '', true).map(function (s) { var x = sb[s.id]; return [s.cls, s.section, s.roll, s.name, x ? (x.marks !== null ? 'graded' : 'submitted') : 'not submitted', x ? x.submittedAt : '', x ? x.marks : '', a2.maxMarks, x ? x.feedback : '']; })) };
+      studentsOf(a2.cls, '', true).filter(function (s) { return reportStudent(u, s); }).map(function (s) { var x = sb[s.id]; return [s.cls, s.section, s.roll, s.name, x ? (x.marks !== null ? 'graded' : 'submitted') : 'not submitted', x ? x.submittedAt : '', x ? x.marks : '', a2.maxMarks, x ? x.feedback : '']; })) };
   }
   throw new ApiError('Unknown export', 'bad');
+});
+
+/* ================================================================== */
+/*  ROLES GUIDE, ISSUES (bug reports), DEVELOPER TOOLS                  */
+/* ================================================================== */
+def('roles.info', STAFF, false, function (p, u) {
+  return ROLES_STAFF.map(function (r) { return { role: r, label: ROLE_LABEL[r], summary: ROLE_INFO[r].summary, can: ROLE_INFO[r].can, cannot: ROLE_INFO[r].cannot, caps: CAPS[r][0] === '*' ? ALLCAPS : CAPS[r] }; });
+});
+
+var ISSUE_STATUS = ['open', 'inprogress', 'fixed', 'wontfix'];
+def('issues.add', STAFF, true, function (p, u) {
+  var title = clip(need(p.title, 'Write a short title'), 120);
+  var open = where('Issues', function (x) { return x.by === u.id && x.status === 'open'; });
+  if (open.length >= 30) throw new ApiError('You already have 30 open reports. Please wait for them to be handled.', 'bad');
+  var rec = { title: title, body: clip(p.body, 2000), area: clip(p.area, 40), severity: ['low', 'medium', 'high'].indexOf(p.severity) >= 0 ? p.severity : 'medium',
+              status: 'open', by: u.id, byName: u.name, role: u.role, createdAt: now(), note: '', updatedAt: '' };
+  insert('Issues', rec);
+  logEvent(u, 'issue.add', title);
+  return { ok: true };
+});
+def('issues.list', STAFF, false, function (p, u) {
+  var st = S(p.status);
+  return where('Issues', function (x) { return !st || x.status === st; }).sort(function (a, b) { return a.createdAt < b.createdAt ? 1 : -1; }).slice(0, 200).map(clean);
+});
+def('issues.update', STAFF, true, function (p, u) {
+  var x = find('Issues', S(p.id));
+  if (!x) throw new ApiError('Report not found', 'bad');
+  if (p.status !== undefined) { if (ISSUE_STATUS.indexOf(p.status) < 0) throw new ApiError('Bad status', 'bad'); x.status = p.status; }
+  if (p.note !== undefined) x.note = clip(p.note, 1000);
+  x.updatedAt = now();
+  update('Issues', x);
+  logEvent(u, 'issue.update', x.title + ' -> ' + x.status);
+  return { ok: true };
+});
+
+/* ---- developer: raw table tools. Every change is written to the audit log. ---- */
+var RAW_READONLY = { Log: 1, Settings: 1 };
+var USER_LOCKED = ['id', 'role', 'username', 'pass', 'salt', 'createdAt'];
+function rawTable(p) {
+  var t = S(p.table);
+  if (!SCHEMA[t]) throw new ApiError('Unknown table', 'bad');
+  return t;
+}
+function rawOut(t, r) { var c = clean(r); if (t === 'Users') { delete c.pass; delete c.salt; } return c; }
+function rawVal(t, k, v) {
+  var col = COLS[t].filter(function (x) { return x.k === k; })[0];
+  if (col && col.t === 'j' && typeof v === 'string') { if (!S(v)) return null; try { return JSON.parse(v); } catch (e) { throw new ApiError('"' + k + '" is not valid JSON', 'bad'); } }
+  return toType(t, k, v);
+}
+function rawApply(t, o, fields) {
+  Object.keys(fields || {}).forEach(function (k) {
+    if (k === 'id' || k === '_row') return;
+    if (t === 'Users' && USER_LOCKED.indexOf(k) >= 0) throw forbid('"' + k + '" cannot be edited here (sign-in and role fields are protected)');
+    var v = rawVal(t, k, fields[k]);
+    if (v !== undefined) o[k] = v;
+  });
+}
+def('raw.tables', STAFF, false, function () {
+  return Object.keys(SCHEMA).map(function (t) {
+    return { name: t, rows: Math.max(0, sheet(t).getLastRow() - 1), cols: COLS[t].map(function (c) { return { k: c.k, t: c.t }; }), readOnly: !!RAW_READONLY[t] };
+  });
+});
+def('raw.rows', STAFF, false, function (p, u) {
+  var t = rawTable(p), q = S(p.q).toLowerCase(), off = Math.max(0, num(p.offset, 0)), lim = Math.min(100, Math.max(1, num(p.limit, 30)));
+  var list = rows(t);
+  if (t === 'Log') list = list.slice(-1000).reverse();
+  if (q) list = list.filter(function (r) { return JSON.stringify(rawOut(t, r)).toLowerCase().indexOf(q) >= 0; });
+  return { table: t, total: list.length, offset: off, items: list.slice(off, off + lim).map(function (r) { return rawOut(t, r); }), readOnly: !!RAW_READONLY[t] };
+});
+def('raw.update', STAFF, true, function (p, u) {
+  var t = rawTable(p); if (RAW_READONLY[t]) throw forbid('This table is read-only here');
+  var o = find(t, S(p.id)); if (!o) throw new ApiError('Row not found', 'bad');
+  if (t === 'Users' && (o.role === 'admin' || o.role === 'developer')) throw forbid('Super Admin and Developer accounts cannot be edited here');
+  var before = JSON.stringify(rawOut(t, o));
+  rawApply(t, o, p.fields);
+  update(t, o);
+  logEvent(u, 'raw.update', t + ' ' + o.id + ' before=' + before);
+  return rawOut(t, o);
+});
+def('raw.insert', STAFF, true, function (p, u) {
+  var t = rawTable(p); if (RAW_READONLY[t] || t === 'Users') throw forbid('Rows cannot be added to this table here');
+  var o = { id: newId() };
+  if (COLS[t].some(function (c) { return c.k === 'createdAt'; })) o.createdAt = now();
+  rawApply(t, o, p.fields);
+  insert(t, o);
+  logEvent(u, 'raw.insert', t + ' ' + o.id);
+  return rawOut(t, o);
+});
+def('raw.delete', STAFF, true, function (p, u) {
+  var t = rawTable(p); if (RAW_READONLY[t] || t === 'Users') throw forbid('Rows cannot be deleted from this table here');
+  if (p.confirm !== true) throw new ApiError('Confirmation required', 'bad');
+  var o = find(t, S(p.id)); if (!o) throw new ApiError('Row not found', 'bad');
+  var before = JSON.stringify(rawOut(t, o));
+  removeRows(t, [o]);
+  logEvent(u, 'raw.delete', t + ' ' + o.id + ' before=' + before);
+  return { ok: true };
+});
+def('cache.flush', STAFF, true, function (p, u) {
+  Object.keys(SCHEMA).forEach(bump); _cache = {};
+  logEvent(u, 'cache.flush', '');
+  return { ok: true };
+});
+def('health', STAFF, false, function () {
+  var c = CacheService.getScriptCache();
+  return { version: VERSION, time: now(), tables: Object.keys(SCHEMA).map(function (t) {
+    var warm = false; try { warm = !NOCACHE[t] && c.get('m_' + t + '_' + tver(t)) !== null; } catch (e) {}
+    return { name: t, rows: Math.max(0, sheet(t).getLastRow() - 1), cached: warm };
+  }) };
 });

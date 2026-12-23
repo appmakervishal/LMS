@@ -17,8 +17,17 @@ adm.token = call('changePassword', adm.token, { oldPassword: setupPw, newPasswor
 const A = adm.token;
 const names = ['Arun Kumar', 'Bala Murugan', 'Chitra Devi', 'Divya Bharathi', 'Elango R', 'Fathima Banu', 'Gokul Raj', 'Harini S', 'Imran Khan', 'Janani M'];
 const stu = call('users.bulk', A, { rows: names.map((n, i) => ({ name: n, cls: '10', section: 'A', roll: String(i + 1) })).concat([{ name: 'Kavin P', cls: '9', section: 'B', roll: '1' }]) });
-const teacher = call('users.save', A, { user: { role: 'teacher', name: 'Mrs. Revathi', username: 'revathi', password: 'teacher123' } });
+const teacher = call('users.save', A, { user: { role: 'teacher1', name: 'Mrs. Revathi', username: 'revathi', password: 'Temp@12345',
+  homeroom: '10;3', teaches: ['Maths', 'Science', 'English', 'Social Science', 'Tamil'].map(x => '10:' + x).concat(['3:EVS', '3:Maths', '3:Art', '3:English']).join(';') } });
+call('users.save', A, { user: { role: 'hm', name: 'Mr. Selvam (HM)', username: 'hmsec', password: 'Temp@12345', scope: 'secondary', desig: 'HM' } });
+call('users.save', A, { user: { role: 'hm', name: 'Mrs. Latha (AHM)', username: 'ahm', password: 'Temp@12345', scope: 'both', desig: 'AHM' } });
+call('users.save', A, { user: { role: 'teacher2', name: 'Mr. Kumar', username: 'kumar', password: 'Temp@12345', homeroom: '', teaches: '10:Maths;10:Science' } });
+call('users.save', A, { user: { role: 'developer', name: 'Dev Anand', username: 'devanand', password: 'Temp@12345' } });
+call('users.save', A, { user: { role: 'tester', name: 'Tester Priya', username: 'tester1', password: 'Temp@12345' } });
 ['Maths', 'Science', 'English', 'Social Science', 'Tamil'].forEach(n => call('subjects.save', A, { item: { cls: '10', name: n } }));
+[['revathi', 'teacher123'], ['hmsec', 'hmpass1234'], ['ahm', 'ahmpass1234'], ['kumar', 'kumar12345'], ['devanand', 'dev123456'], ['tester1', 'tester1234']].forEach(([u, pw]) => {
+  const l = m.call({ action: 'login', username: u, password: 'Temp@12345' }).data; call('changePassword', l.token, { oldPassword: 'Temp@12345', newPassword: pw });
+});
 const T = m.call({ action: 'login', username: 'revathi', password: 'teacher123' }).data.token;
 call('materials.save', T, { item: { cls: '10', subject: 'Maths', title: 'Real Numbers - Euclid division lemma', kind: 'note', body: 'Euclid\'s division lemma: a = bq + r, 0 <= r < b.\nVideo: https://www.youtube.com/watch?v=abc123' } });
 call('materials.save', T, { item: { cls: '10', subject: 'Science', title: 'Chemical Reactions - worksheet', kind: 'pdf', url: 'https://drive.google.com/file/d/example/view' } });
@@ -36,7 +45,7 @@ const Q = [
   { t: 'mcq', q: 'Every composite number can be expressed as a product of', o: ['Primes', 'Evens', 'Odds', 'Squares'], a: 0 }];
 call('quizzes.save', T, { item: { cls: '10', subject: 'Maths', title: 'Real Numbers - Quick Check', minutes: 10, questions: Q, maxAttempts: 2, showAnswers: true, shuffle: true, published: true } });
 call('quizzes.save', T, { item: { cls: '10', subject: 'Science', title: 'Old quiz (closed)', openTill: '2020-01-01T00:00', questions: Q, published: true } });
-call('announcements.save', T, { item: { cls: 'ALL', title: 'Half-yearly exam timetable released', body: 'Exams begin on 5 January. Details: https://example.com/timetable', pinned: true } });
+call('announcements.save', A, { item: { cls: 'ALL', title: 'Half-yearly exam timetable released', body: 'Exams begin on 5 January. Details: https://example.com/timetable', pinned: true } });
 call('announcements.save', T, { item: { cls: '10', title: 'Maths extra class', body: 'Saturday 9 AM in Room 10A.' } });
 const dayN = new Date().toLocaleDateString('en-US', { weekday: 'short' });
 ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].forEach((d, di) => ['Maths', 'Science', 'English', 'Tamil'].forEach((s, i) => { call('timetable.save', A, { item: { cls: '10', section: 'A', day: d, period: i + 1, start: String(9 + i).padStart(2, '0') + ':00', end: String(9 + i).padStart(2, '0') + ':45', subject: s, teacher: 'Mrs. Revathi' } }); }));
@@ -56,7 +65,7 @@ const sub = call('submissions.list', T, { assignmentId: a2.id }).students.find(s
 call('submissions.grade', T, { id: sub.id, marks: 18, feedback: 'Well done. Check equation 6 again.' });
 const others = stu.created.slice(1, 5).map(c => { const l = m.call({ action: 'login', username: c.username, password: c.password }).data; const tk = call('changePassword', l.token, { oldPassword: c.password, newPassword: 'student123' }).token; call('s.submit', tk, { assignmentId: a1.id, text: 'My answers for ' + c.name }); return c; });
 
-const creds = { admin: { username: 'admin', password: 'Admin@12345' }, teacher: { username: 'revathi', password: 'teacher123' }, student: { username: first.username, password: 'student123', name: first.name }, fresh: stu.created[9], all: stu.created.map(c => c.username) };
+const creds = { admin: { username: 'admin', password: 'Admin@12345' }, teacher: { username: 'revathi', password: 'teacher123' }, hm: { username: 'hmsec', password: 'hmpass1234' }, ahm: { username: 'ahm', password: 'ahmpass1234' }, teacher2: { username: 'kumar', password: 'kumar12345' }, developer: { username: 'devanand', password: 'dev123456' }, tester: { username: 'tester1', password: 'tester1234' }, student: { username: first.username, password: 'student123', name: first.name }, fresh: stu.created[9], all: stu.created.map(c => c.username) };
 // ---- primary (junior) seed + v2 features ----
 const jr = call('users.bulk', A, { rows: [{ name: 'Meena S', cls: '3', section: 'A', roll: '1', guardian: 'Mr Suresh', phone: '9000000001' }, { name: 'Kavin T', cls: '3', section: 'A', roll: '2' }] }).created;
 ['Maths', 'English', 'EVS', 'Art'].forEach(n => call('subjects.save', A, { item: { cls: '3', name: n } }));

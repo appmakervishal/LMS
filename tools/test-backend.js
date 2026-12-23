@@ -55,7 +55,7 @@ t('bulk create', () => {
 let teacher, tpw;
 t('bulk limit is enforced server side', () => bad(m.call({ action: 'users.bulk', token: A(), rows: Array.from({ length: 61 }, (_, i) => ({ name: 'X' + i, cls: '8', section: 'A', roll: String(i + 1) })) }), 'bad'));
 t('login does not need the write lock path and still records lastLogin', () => { const l = ok(m.call({ action: 'users.list', token: A(), q: '10a05' })); assert.ok(l[0].lastLogin === '' || typeof l[0].lastLogin === 'string'); });
-t('create teacher', () => { const r = ok(m.call({ action: 'users.save', token: A(), user: { role: 'teacher', name: 'Mr Teacher', username: 'teach1', password: 'teachpass1' } })); teacher = r.user; tpw = 'teachpass1'; assert.strictEqual(r.user.role, 'teacher'); });
+t('create teacher', () => { const r = ok(m.call({ action: 'users.save', token: A(), user: { role: 'teacher1', name: 'Mr Teacher', username: 'teach1', password: 'teachpass1', homeroom: '*', teaches: '*' } })); teacher = r.user; tpw = 'teachpass1'; assert.strictEqual(r.user.role, 'teacher1'); });
 let T, S1;
 t('teacher login', () => { T = ok(m.call({ action: 'login', username: 'teach1', password: tpw })); });
 t('student first login must change password', () => { S1 = ok(m.call({ action: 'login', username: '10a05', password: stu1pw })); assert.strictEqual(S1.user.mustChange, true); });
@@ -184,7 +184,7 @@ t('student marks view', () => { const r = ok(m.call({ action: 's.marks', token: 
 
 console.log('\n== announcements / timetable / dashboard / stats ==');
 t('announcements targeting', () => {
-  ok(m.call({ action: 'announcements.save', token: T.token, item: { cls: 'all', title: 'School holiday', body: 'Monday', pinned: true } }));
+  ok(m.call({ action: 'announcements.save', token: A(), item: { cls: 'all', title: 'School holiday', body: 'Monday', pinned: true } }));
   ok(m.call({ action: 'announcements.save', token: T.token, item: { cls: '9', title: 'Class 9 only' } }));
   ok(m.call({ action: 'announcements.save', token: T.token, item: { cls: '10', title: 'Class 10 only' } }));
   const l = ok(m.call({ action: 's.announcements', token: S1.token })); assert.strictEqual(l.length, 2); assert.strictEqual(l[0].title, 'School holiday');

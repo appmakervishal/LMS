@@ -1,6 +1,6 @@
 # School LMS - Setup Guide
 
-A complete learning management system for your **Primary (classes 1-5)** and **Secondary (classes 6-10)** compartments. This is **version 2.0**.
+A complete learning management system for your **Primary (classes 1-5)** and **Secondary (classes 6-10)** compartments. This is **version 3.0** - six staff roles (Super Admin, HM / AHM, Teacher Grade 1, Teacher Grade 2, Developer, Tester) with strict privileges.
 
 | Part | What it is | Who uses it | Where it lives |
 |---|---|---|---|
@@ -127,17 +127,53 @@ You can install the same APK on every teacher's phone. Teachers sign in with the
 | Download for Excel | **More -> Insights and exports -> Download** (student list, class report, marks, attendance) |
 | Student forgot password | **People -> tap student -> Reset password** |
 
-## Who can do what
+## Roles - who can do what (version 3)
 
-| | Student | Teacher | Admin |
-|---|---|---|---|
-| See own class lessons, homework, quizzes, results | Yes | - | - |
-| Submit homework, take quizzes | Yes | - | - |
-| Create lessons, homework, quizzes, notices | - | Yes | Yes |
-| Grade, mark attendance, enter marks | - | Yes | Yes |
-| View students list and profiles | - | Yes | Yes |
-| Create/disable/delete users, reset passwords | - | - | Yes |
-| Subjects, school settings, activity log | - | - | Yes |
+Every staff account has exactly one of six roles. A role decides which screens appear and what can be changed. Teachers can work **only with the classes and subjects given to them**; HM / AHM only with their own compartment. The server checks this on every request, so a hidden button is never the only protection. The same table is inside the app under **More -> Roles and privileges**.
+
+| | Super Admin | HM / AHM | Teacher Grade 1 | Teacher Grade 2 | Developer | Tester |
+|---|---|---|---|---|---|---|
+| **Scope** | everything | own compartment (Primary, Secondary or both) | own subjects + class-teacher class | own subjects + class-teacher class | read everything | read everything |
+| Create / edit / disable / delete students | Yes | own compartment | - | - | - | - |
+| Create teachers, set their grade, classes and subjects | Yes | own compartment | - | - | - | - |
+| Create HM, Super Admin, Developer, Tester | Yes | - | - | - | - | - |
+| Reset passwords | anyone | students + teachers of own compartment | own class students | - | - | - |
+| Lessons, homework, quizzes, question bank | all | own compartment | own subjects | view only | view only | view only |
+| Notices | school-wide | own compartment (school-wide if both) | own classes | - | - | - |
+| Timetable and subjects | Yes | own compartment | view | view | view | view |
+| Grade homework, enter marks, reply to student questions | all | own compartment | own subjects | own subjects | - | - |
+| Attendance | all | own compartment | class teacher | class teacher | view | view |
+| Progress reports | all | own compartment | own class | own class | view | view (no phone numbers) |
+| Insights | all | own compartment | own class | - | view | view |
+| CSV downloads | all | own compartment | own class | - | - | - |
+| School settings, activity log | Yes | - | - | - | Yes | - |
+| Raw data tools, system health, clear cache | Yes | - | - | - | Yes | - |
+| Bug reports | manage | report | report | report | manage | report + follow |
+
+**Grade 1 or Grade 2?** Give **Grade 1** to teachers who are comfortable with the system: they manage their own lessons, homework and quizzes. Give **Grade 2** to teachers who are new or unsure: they can only take attendance, enter marks, grade and reply to students, so they cannot delete or change lessons by mistake. The HM or Super Admin can switch a teacher between the grades at any time (People -> the teacher -> Change role / grade); it takes effect on their next tap.
+
+**Class teacher and subjects.** Each teacher has two lists, set in People -> teacher -> Edit:
+- *Class teacher of* - e.g. `10-A, 9`. Attendance, progress reports, student passwords and Insights for those students.
+- *Subjects taught* - one per line, e.g. `10 Maths` and `9 Maths`. Lessons, homework, quizzes, marks and student questions for exactly those class + subject pairs.
+
+A teacher with nothing assigned sees an empty app and a message asking them to contact the HM. That is deliberate: nothing is open by default.
+
+**Developer.** Raw data (More -> Raw data) lets the developer view and correct any sheet row. Every change is written to the activity log with the old values. Passwords, usernames and roles are protected, and Super Admin / Developer rows cannot be edited there.
+
+**Tester.** Can open every screen but cannot change anything, and student phone numbers and guardian names are hidden. Reports problems from More -> Report a problem; the developer sees them under More -> Bug reports.
+
+---
+
+## Upgrading from version 2 to version 3 (existing data is kept)
+
+1. Replace `Code.gs` in Apps Script with the new one, **Save**, run **`setup`** once, then **Deploy -> Manage deployments -> pencil -> New version -> Deploy**.
+2. Setup upgrades every old *Teacher* account to **Teacher (Grade 1) with access to all classes and subjects**, so nothing stops working on the first day. **Then narrow them**: People -> Staff -> each teacher -> Edit, and fill *Class teacher of* and *Subjects taught* (the HM can do this for their compartment). The old *Admin* account stays Super Admin.
+3. Create the other roles from People -> Add: HM / AHM (choose the compartment), Developer, Tester.
+4. Publish the new student website (`gh-pages` branch) and install the new `LMS-Admin.apk` over the old one.
+
+## Adding the school logo
+
+Send your logo as a PNG (a transparent background is best). Put it in `tools/` and run `python3 tools/set-logo.py school-logo.png`. It creates `img/logo.png` for the website and the app (shown on the sign-in pages and the student menu), the home-screen icons and the Android launcher icons. Then rebuild the APK and publish the website. Until a logo is added, a plain book icon is shown. (This package contains no school logo yet: it needs the original file from the school.)
 
 ---
 
@@ -176,7 +212,8 @@ On a Linux computer: `sudo apt-get install aapt apksigner zipalign dalvik-exchan
 
 All three parts were tested before delivery:
 
-- **Backend:** 69 older plus 38 new automated checks (compartments, caching, question bank, shuffled options, rubric grading, student questions, reports, analytics, CSV with spreadsheet-formula protection, and a 500-student load run showing 0 spreadsheet reads for a warm student dashboard). Earlier: 69 checks run against the real script code with a stand-in for Google Sheets/Drive - logins, locking, roles, grading, quiz marking, attendance, marks, uploads, password rules.
+- **Roles:** 43 automated checks of the privilege rules (who may create which accounts, teacher class + subject limits, HM compartment limits, Grade 2 restrictions, read-only tester with hidden phone numbers, developer raw-data protections, live role changes, upgrade of old Teacher accounts) and 47 browser checks signing in as each of the six roles.
+- **Backend:** 69 older plus 38 further automated checks (compartments, caching, question bank, shuffled options, rubric grading, student questions, reports, analytics, CSV with spreadsheet-formula protection, and a 500-student load run showing 0 spreadsheet reads for a warm student dashboard). Earlier: 69 checks run against the real script code with a stand-in for Google Sheets/Drive - logins, locking, roles, grading, quiz marking, attendance, marks, uploads, password rules.
 - **Student website and admin interface:** about 130 checks in a real browser at phone, tablet and laptop sizes (no sideways scrolling anywhere, keyboard use, printing a report to PDF), including a simulated Android bridge and the Junior (Primary) look.
 - **APK:** builds, is signed (v3), declares Android 10+ (`minSdk 29`).
 

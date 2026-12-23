@@ -59,6 +59,7 @@
           btns[k] = h('button', { class: k + (status[s.id] === k ? ' on' : ''), 'aria-label': { P: 'Present', A: 'Absent', L: 'Late' }[k], onclick: function () {
             status[s.id] = status[s.id] === k ? '' : k; dirty = true; paint(s.id); recount();
           } }, k);
+          if (d.canEdit === false) btns[k].disabled = true;
           return btns[k];
         }));
         card.appendChild(h('div', { class: 'srow' }, h('div', { class: 'roll' }, s.roll || '-'), h('div', { class: 'nm' }, s.name + (s.section && !st.section ? ' (' + s.section + ')' : '')), pa));
@@ -67,6 +68,7 @@
         h('button', { class: 'btn sm', onclick: function () { d.students.forEach(function (s) { status[s.id] = 'P'; paint(s.id); }); dirty = true; recount(); } }, 'All present')));
       out.appendChild(counts); out.appendChild(card);
       var save = h('button', { class: 'btn primary' }, 'Save attendance');
+      if (d.canEdit === false) { out.appendChild(h('div', { class: 'notice info mt' }, 'View only - your role cannot change attendance.')); }
       save.addEventListener('click', function () {
         var recs = d.students.filter(function (s) { return status[s.id]; }).map(function (s) { return { studentId: s.id, status: status[s.id] }; });
         if (!recs.length) return LMS.toast('Mark at least one student', 'bad');
@@ -74,7 +76,7 @@
         function go() { LMS.busy(save, LMS.call('attendance.save', { date: st.date, records: recs })).then(function () { dirty = false; d.marked = true; recount(); LMS.toast('Attendance saved', 'ok'); }, LMS.fail); }
         if (unmarked) LMS.confirm(unmarked + ' student(s) are not marked and will be left out. Save anyway?', 'Save').then(function (ok) { if (ok) go(); }); else go();
       });
-      out.appendChild(h('div', { class: 'savebar' }, info, save));
+      if (d.canEdit !== false) out.appendChild(h('div', { class: 'savebar' }, info, save));
       recount();
     }
   }
@@ -113,7 +115,7 @@
       d.students.forEach(function (s) {
         var i = h('input', { class: 'input mark-in', type: 'number', inputmode: 'decimal', min: 0, max: st.max, step: '0.5', value: s.marks === null ? '' : s.marks, placeholder: '-', 'aria-label': 'Marks for ' + s.name });
         i.addEventListener('input', function () { i.style.borderColor = (i.value !== '' && (Number(i.value) > st.max || Number(i.value) < 0)) ? 'var(--bad)' : ''; });
-        inputs[s.id] = i;
+        inputs[s.id] = i; if (d.canEdit === false) i.readOnly = true;
         card.appendChild(h('div', { class: 'srow' }, h('div', { class: 'roll' }, s.roll || '-'), h('div', { class: 'nm' }, s.name), i, h('div', { class: 'muted small', style: 'width:42px;margin-left:6px' }, '/' + st.max)));
       });
       out.appendChild(h('div', { class: 'bold mt' }, st.exam + ' - ' + st.subject)); out.appendChild(h('div', { class: 'muted small mb' }, 'Leave blank for absent / not written.')); out.appendChild(card);
@@ -127,7 +129,8 @@
         }
         LMS.busy(save, LMS.call('marks.save', { cls: st.cls, exam: st.exam.trim(), subject: st.subject.trim(), max: st.max, date: st.date, records: recs })).then(function (r) { LMS.toast(r.saved ? 'Marks saved' : 'No changes', 'ok'); fillLists(); }, LMS.fail);
       });
-      out.appendChild(h('div', { class: 'savebar' }, h('div', { class: 'info muted' }, 'Max ' + st.max), save));
+      if (d.canEdit === false) out.appendChild(h('div', { class: 'notice info mt' }, 'View only - marks can be changed by the teacher of this subject.'));
+      else out.appendChild(h('div', { class: 'savebar' }, h('div', { class: 'info muted' }, 'Max ' + st.max), save));
     }
   }
 
@@ -161,7 +164,7 @@
   /* ================= timetable ================= */
   VIEWS.timetable = function (box) {
     var st = { cls: S.sel.cls || ADM.classes()[0] || '', section: S.sel.section || ADM.sections()[0] || '' };
-    box.appendChild(ADM.head('Timetable', ADM.addBtn('Add period', function () { editEntry(null); }), '#/more'));
+    box.appendChild(ADM.head('Timetable', ADM.addBtn('Add period', function () { editEntry(null); }, 'timetable'), '#/more'));
     var out = h('div');
     box.appendChild(h('div', { class: 'filters' }, clsSelect(st.cls, function (v) { st.cls = v; ADM.remember(v); load(); }), select(ADM.secOpts('').map(function (o) { return [o[0], 'Section ' + o[1]]; }), st.section, function (v) { st.section = v; ADM.remember(undefined, v); load(); })));
     box.appendChild(out);
@@ -177,7 +180,7 @@
           out.appendChild(h('div', { class: 'tt-day' }, { Mon: 'Monday', Tue: 'Tuesday', Wed: 'Wednesday', Thu: 'Thursday', Fri: 'Friday', Sat: 'Saturday' }[day]));
           var card = h('div', { class: 'card' });
           list.forEach(function (r) {
-            card.appendChild(h('div', { class: 'srow', style: 'cursor:pointer', onclick: function () { entrySheet(r); } }, h('div', { class: 'roll', style: 'font-size:15px' }, 'P' + r.period), h('div', { class: 'nm' }, r.subject || '(free)', h('span', { class: 'muted small', style: 'font-weight:400' }, r.teacher ? '  ' + r.teacher : '')),
+            card.appendChild(h('div', { class: 'srow', style: 'cursor:pointer', onclick: function () { if (ADM.can('timetable')) entrySheet(r); } }, h('div', { class: 'roll', style: 'font-size:15px' }, 'P' + r.period), h('div', { class: 'nm' }, r.subject || '(free)', h('span', { class: 'muted small', style: 'font-weight:400' }, r.teacher ? '  ' + r.teacher : '')),
               h('div', { class: 'small muted nowrap' }, (r.start || '') + (r.end ? ' - ' + r.end : '') + (r.section === '*' ? '' : ''))));
           });
           out.appendChild(card);
@@ -202,7 +205,7 @@
   /* ================= subjects ================= */
   VIEWS.subjects = function (box) {
     var cls = ADM.defCls();
-    box.appendChild(ADM.head('Subjects', ADM.addBtn('Add', function () { edit(); }), '#/more'));
+    box.appendChild(ADM.head('Subjects', ADM.addBtn('Add', function () { edit(); }, 'subjects'), '#/more'));
     var chips = h('div', { class: 'chips' });
     ADM.classes().forEach(function (c) { chips.appendChild(h('button', { class: 'chip' + (cls === c ? ' on' : ''), onclick: function () { S.tab.cls = c; ADM.route(); } }, 'Class ' + c)); });
     box.appendChild(chips);

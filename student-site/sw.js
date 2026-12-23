@@ -1,6 +1,6 @@
 /* Service worker: makes the portal shell load instantly and work offline.
    Bump VERSION whenever you change any site file. API calls are never cached here. */
-var VERSION = 'lms-student-v4';
+var VERSION = 'lms-student-v5';
 var SHELL = ['./', 'index.html', 'css/base.css?v=4', 'css/student.css?v=4', 'js/config.js?v=4', 'js/core.js?v=4', 'js/app.js?v=4', 'manifest.webmanifest', 'icons/icon-192.png'];
 
 self.addEventListener('install', function (e) {
