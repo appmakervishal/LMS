@@ -140,3 +140,8 @@ body.junior .tab svg { width: 28px; height: 28px; }
 body.junior .section-title h2 { font-size: 21px; }
 body.junior .score-big .n { color: #ff7a59; }
 @media print { .speak { display: none; } }
+
+/* school logo (img/logo.png) replaces the placeholder icon */
+.logo.has-img, .sb-logo.has-img { background: #fff !important; padding: 6px; box-shadow: 0 1px 6px rgba(0,0,0,.2); }
+.logo.has-img::after { display: none !important; }
+.logo.has-img img, .sb-logo.has-img img { width: 100%; height: 100%; object-fit: contain; display: block; }

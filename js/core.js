@@ -363,5 +363,21 @@
   };
   /* download a CSV the server built (works in the browser and in the Android app) */
   LMS.saveCsv = function (d) { LMS.saveFile(d.filename, '\ufeff' + d.csv, 'text/csv'); LMS.toast('Saved ' + d.filename, 'ok'); };
+
+  /* ---------- school logo: if img/logo.png exists it replaces the placeholder icon (see tools/set-logo.py) ---------- */
+  LMS.logoInit = function () {
+    var probe = new Image();
+    probe.onload = function () {
+      function apply() {
+        [].forEach.call(document.querySelectorAll('.logo:not(.has-img), .sb-logo:not(.has-img)'), function (box) {
+          var im = new Image(); im.alt = 'School logo'; im.src = probe.src; box.classList.add('has-img'); box.textContent = ''; box.appendChild(im);
+        });
+      }
+      apply();
+      try { new MutationObserver(apply).observe(document.body, { childList: true, subtree: true }); } catch (e) {}
+    };
+    probe.src = 'img/logo.png';
+  };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', LMS.logoInit); else LMS.logoInit();
   LMS.isNative = !!NB;
 })(window);
