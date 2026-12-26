@@ -5,6 +5,6 @@
              (Deploy > Manage deployments > Web app URL, ends with /exec)
    ------------------------------------------------------------------ */
 window.LMS_CONFIG = {
-  API_URL: 'https://script.google.com/macros/s/AKfycbzJ9RMMkRJyEp4iG98Jtp6Noch1yc8vExh7kLSQxEHvxhMCP1Huc0D__qoOLxnbOEVj/exec',
+  API_URL: 'https://script.google.com/macros/s/AKfycbyX_nwApVLUb_zVOomAckTtZlVyEKn6PXs-i4XgDD5XGK8J6EF9jm43_x8QRYoGUA/exec',
   SCHOOL_NAME: 'Velammal Vidyalaya, Mangadu'   // shown until the server answers
 };
