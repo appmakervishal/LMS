@@ -1,7 +1,7 @@
 /* Service worker: makes the portal shell load instantly and work offline.
    Bump VERSION whenever you change any site file. API calls are never cached here. */
-var VERSION = 'lms-student-v6';
-var SHELL = ['./', 'index.html', 'css/base.css?v=6', 'css/student.css?v=6', 'css/exam.css?v=6', 'js/config.js?v=6', 'js/core.js?v=6', 'js/exam-core.js?v=6', 'js/exam-views.js?v=6', 'js/app.js?v=6', 'manifest.webmanifest', 'icons/icon-192.png'];
+var VERSION = 'lms-student-v7';
+var SHELL = ['./', 'index.html', 'css/base.css?v=7', 'css/student.css?v=7', 'css/exam.css?v=7', 'js/config.js?v=7', 'js/core.js?v=7', 'js/exam-core.js?v=7', 'js/exam-views.js?v=7', 'js/app.js?v=7', 'manifest.webmanifest', 'icons/icon-192.png'];
 
 self.addEventListener('install', function (e) {
   e.waitUntil(caches.open(VERSION).then(function (c) { return c.addAll(SHELL); }).then(function () { return self.skipWaiting(); }));
