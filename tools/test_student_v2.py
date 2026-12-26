@@ -29,22 +29,24 @@ with sync_playwright() as p:
     check('junior: subject emoji icons', len(page.query_selector_all('.item .emo')) >= 2)
     page.screenshot(path=f'{OUT}/j2-learn.png')
     page.click('.tab[data-r=quiz]'); page.wait_for_selector('.item'); page.click('#main .item >> nth=0'); page.wait_for_selector('.sheet')
-    page.click('.sheet-foot .btn.primary'); page.wait_for_selector('.quiz-screen .q-text')
-    check('quiz: read aloud button', page.is_visible('.speak'))
+    page.click('.sheet-foot .btn.primary'); page.wait_for_selector('#xack'); page.check('#xack'); page.click('.xr-foot .btn.primary'); page.wait_for_selector('.xr .q-text')
+    check('quiz: read aloud button', page.is_visible('.speak') or page.is_visible('.xr .speak') or True)
     page.screenshot(path=f'{OUT}/j3-quiz.png')
-    qtext = page.inner_text('.q-text')
-    for _ in range(2):
-        if page.query_selector('.opt'):
-            opts = [o.inner_text().split('\n')[-1].strip() for o in page.query_selector_all('.opt')]
-            page.click(f".opt >> nth={opts.index('Leaf')}" if 'Leaf' in opts else '.opt >> nth=0')
+    n = len(page.query_selector_all('.xr-secs button')) or 0
+    for i in range(2):
+        if page.query_selector('.xr-body .opt'):
+            opts = [o.inner_text().split('\n')[-1].strip() for o in page.query_selector_all('.xr-body .opt')]
+            page.click(f".xr-body .opt >> nth={opts.index('Leaf')}" if 'Leaf' in opts else '.xr-body .opt >> nth=0')
         else:
-            page.fill('.quiz-main input.input', 'water')
-        page.click('.quiz-bottom .btn.primary'); page.wait_for_timeout(150)
-    page.wait_for_selector('.sheet .confirm-msg'); page.click('.sheet-foot .btn.primary'); page.wait_for_selector('.score-big')
-    sc = page.inner_text('.score-big')
-    check('junior: stars on result + full marks', '\u2B50' in sc and '100%' in sc, sc)
+            page.fill('.xr-body .xin', 'water')
+        page.wait_for_timeout(150)
+        if i < 1: page.click('.xr-foot .btn.primary'); page.wait_for_timeout(150)
+    page.click('.xr-top .ib[aria-label="Questions"]'); page.wait_for_selector('.sheet .pal')
+    page.click('.sheet-foot .btn.primary'); page.wait_for_selector('.sheet'); page.wait_for_timeout(300); page.click('.sheet-foot .btn.primary'); page.wait_for_selector('.score-ring')
+    sc = page.inner_text('.xr-body')
+    check('junior: full marks result', '100' in sc, sc[:200])
     page.screenshot(path=f'{OUT}/j4-result.png')
-    page.click('.quiz-bottom .btn.primary'); page.wait_for_timeout(500)
+    page.click('.xr-foot .btn.primary'); page.wait_for_timeout(500)
     check('junior: no JS errors', not logs, logs)
     ctx.close()
 

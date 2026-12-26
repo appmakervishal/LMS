@@ -18,7 +18,7 @@
  * ============================================================
  */
 
-var VERSION = '3.0.0';
+var VERSION = '4.0.0';
 var PW_ROUNDS = 200;
 var TOKEN_DAYS = 7;
 var MAX_FAILS = 6;          // wrong passwords before a temporary lock
@@ -36,17 +36,23 @@ var SCHEMA = {
   Materials:     'id,cls,subject,title,kind,url,body,createdBy,createdAt',
   Assignments:   'id,cls,subject,title,body,due,maxMarks:n,url,createdBy,createdAt,rubric:j',
   Submissions:   'id,assignmentId,studentId,text,url,fileName,submittedAt,marks:n,feedback,gradedAt,gradedBy,scores:j',
-  Quizzes:       'id,cls,subject,title,minutes:n,questions:j,openFrom,openTill,maxAttempts:n,shuffle:b,showAnswers:b,published:b,createdBy,createdAt',
-  Attempts:      'id,quizId,studentId,answers:j,score:n,total:n,startedAt:n,submittedAt:n,status',
+  Quizzes:       'id,cls,subject,title,minutes:n,questions:j,openFrom,openTill,maxAttempts:n,shuffle:b,showAnswers:b,published:b,createdBy,createdAt,cfg:j,updatedAt,updatedBy',
+  Attempts:      'id,quizId,studentId,answers:j,score:n,total:n,startedAt:n,submittedAt:n,status,mode,sess,endsAt:n,lastSeen:n,sneak:n,warns:n,detail:j,flags:j,pending:n,late:b,qset:j',
   Announcements: 'id,cls,title,body,pinned:b,createdBy,createdAt',
   Attendance:    'id,date,studentId,status,cls,section,markedBy',
   Marks:         'id,cls,exam,subject,studentId,marks:n,max:n,date,enteredBy',
   Timetable:     'id,cls,section,day,period:n,start,end,subject,teacher',
   Settings:      'key,value',
-  QBank:         'id,cls,subject,chapter,level,t,q,o:j,a,e,m:n,img,createdBy,createdAt',
+  QBank:         'id,cls,subject,chapter,level,t,q,o:j,a,e,m:n,img,createdBy,createdAt,d:j,topic,tags,status,src,ver,uses:n,lastUsed,hist:j,updatedAt,updatedBy',
   Doubts:        'id,cls,subject,studentId,title,body,createdAt,status,answer,answeredBy,answeredAt',
   Issues:        'id,title,body,area,severity,status,by,byName,role,createdAt,note,updatedAt',
-  Log:           'ts,user,action,detail'
+  SecEvents:     'id,quizId,attemptId,studentId,type,ts:n,sev,desc,sess,warn:b,cid',
+  Live:          'id,state,qi:n,qAt:n,qSec:n,updated:n',
+  CompPlayers:   'id,quizId,studentId,name,team,joinedAt:n',
+  CompAns:       'id,quizId,studentId,qi:n,resp:j,at:n,ms:n,pts:n,ok:b,team',
+  Bookmarks:     'id,studentId,ref,at',
+  AiTpl:         'id,owner,kind,name,cfg:j,prompt,createdAt,usedAt',
+  Log:           'ts,user,action,detail,ref'
 };
 var COLS = {};
 Object.keys(SCHEMA).forEach(function (t) {
@@ -76,12 +82,12 @@ var ALLROLES = ROLES_STAFF.concat(['student']);
 /* ------------------------------------------------------------------ */
 var ROLE_LABEL = { admin: 'Super Admin', hm: 'HM / AHM', teacher1: 'Teacher (Grade 1)', teacher2: 'Teacher (Grade 2)', developer: 'Developer', tester: 'Tester', student: 'Student' };
 var ALLCAPS = ['view', 'users', 'pwreset', 'content', 'qbank', 'notice', 'attendance', 'marks', 'grade', 'doubts', 'timetable', 'subjects',
-               'reports', 'analytics', 'export', 'settings', 'log', 'raw', 'issue.add', 'issue.view', 'issue.manage'];
+               'reports', 'analytics', 'export', 'settings', 'log', 'raw', 'monitor', 'issue.add', 'issue.view', 'issue.manage'];
 var CAPS = {
   admin:     ['*'],
-  hm:        ['view', 'users', 'pwreset', 'content', 'qbank', 'notice', 'attendance', 'marks', 'grade', 'doubts', 'timetable', 'subjects', 'reports', 'analytics', 'export', 'issue.add'],
-  teacher1:  ['view', 'pwreset', 'content', 'qbank', 'notice', 'attendance', 'marks', 'grade', 'doubts', 'reports', 'analytics', 'export', 'issue.add'],
-  teacher2:  ['view', 'attendance', 'marks', 'grade', 'doubts', 'reports', 'issue.add'],
+  hm:        ['view', 'users', 'pwreset', 'content', 'qbank', 'notice', 'attendance', 'marks', 'grade', 'doubts', 'timetable', 'subjects', 'reports', 'analytics', 'export', 'monitor', 'issue.add'],
+  teacher1:  ['view', 'pwreset', 'content', 'qbank', 'notice', 'attendance', 'marks', 'grade', 'doubts', 'reports', 'analytics', 'export', 'monitor', 'issue.add'],
+  teacher2:  ['view', 'attendance', 'marks', 'grade', 'doubts', 'reports', 'monitor', 'issue.add'],
   developer: ['view', 'reports', 'analytics', 'settings', 'log', 'raw', 'issue.add', 'issue.view', 'issue.manage'],
   tester:    ['view', 'reports', 'analytics', 'issue.add', 'issue.view']
 };
@@ -93,10 +99,10 @@ var ROLE_INFO = {
     can: ['Add students and teachers of their compartment, reset passwords, disable accounts', 'Decide each teacher\'s grade (1 or 2), class-teacher classes and subjects', 'Timetable, subjects, notices (school-wide when they cover both compartments)', 'See and manage all content, attendance, marks, question bank and student questions of the compartment', 'Progress reports, Insights and CSV downloads for the compartment'],
     cannot: ['Create or change HM, Super Admin, Developer or Tester accounts', 'Anything in the other compartment', 'School settings, audit log or raw data'] },
   teacher1: { summary: 'Experienced teacher who knows the system. Full control of their own subjects and their own class.',
-    can: ['Create, edit and delete materials, homework, quizzes and question-bank items for the classes and subjects given to them', 'Post notices for their classes', 'Grade homework, enter marks and answer student questions for their subjects', 'As class teacher: take attendance, view progress reports, reset passwords of their class students', 'Insights and CSV downloads for their class students'],
+    can: ['Create, edit and delete materials, homework, quizzes and question-bank items for the classes and subjects given to them', 'Post notices for their classes', 'Grade homework, enter marks and answer student questions for their subjects', 'As class teacher: take attendance, view progress reports, reset passwords of their class students', 'Insights and CSV downloads for their class students', 'AI Question Generator, exams, practice and competitions for their own classes and subjects, with live monitoring and results'],
     cannot: ['Add or delete students or staff', 'Touch other teachers\' subjects or other classes', 'School settings, timetable, audit log'] },
   teacher2: { summary: 'Teacher who is new to the system. A safe, limited set of tools.',
-    can: ['See the content of their classes', 'Grade homework and enter marks for their subjects', 'Answer student questions in their subjects', 'As class teacher: take attendance and view progress reports of their class students'],
+    can: ['See the content of their classes', 'Grade homework and enter marks for their subjects', 'Answer student questions in their subjects', 'As class teacher: take attendance and view progress reports of their class students', 'Watch live exams of their classes (monitoring) and mark written answers'],
     cannot: ['Create, edit or delete materials, homework, quizzes, question bank or notices', 'Reset passwords, add or delete anyone', 'Insights, CSV downloads, settings'] },
   developer: { summary: 'Technical caretaker. Fixes raw data and watches the system; does not run the school day to day.',
     can: ['Raw data tools: view and correct any table (every change is logged, sign-in fields are protected)', 'School settings, audit log, cache refresh and system health', 'Bug reports: see and update them', 'Read-only view of every screen'],
@@ -157,8 +163,34 @@ function doPost(e) {
   });
 }
 
+var _locked = false;
+var MODULES = [                                          // actions live in Exam.gs / Exam2.gs; registered on the first request so the file order does not matter
+  function () { if (typeof registerExam_ === 'function') registerExam_(); },
+  function () { if (typeof registerExam2_ === 'function') registerExam2_(); }
+];
+function ensureModules() {
+  if (ACTIONS.__ready) return;
+  MODULES.forEach(function (m) { m(); });
+  ACTIONS.__ready = { roles: null, write: false, fn: function () {} };
+}
+function withLock(ms, fn) {                              // run fn under the script lock (re-entrant: write actions already hold it)
+  if (_locked) return fn();
+  var lock = LockService.getScriptLock();
+  try { lock.waitLock(ms); } catch (e) { throw new ApiError('The server is busy right now. Please try again in a moment.', 'busy'); }
+  _locked = true;
+  try { return fn(); } finally { _locked = false; lock.releaseLock(); }
+}
+function tryLocked(ms, fn) {                             // best effort: skip silently when the lock is busy
+  if (_locked) { fn(); return true; }
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(ms)) return false;
+  _locked = true;
+  try { fn(); return true; } finally { _locked = false; lock.releaseLock(); }
+}
 function dispatch(p) {
-  _cache = {}; _ss = null; _primary = null; _viewer = null; _scopeC = null;
+  _cache = {}; _ss = null; _primary = null; _viewer = null; _scopeC = null; _locked = false;
+  ensureModules();
+  if (typeof examReset_ === 'function') examReset_();
   var def = ACTIONS[p.action];
   if (!def) throw new ApiError('Unknown action: ' + p.action, 'bad');
   var user = null;
@@ -174,7 +206,8 @@ function dispatch(p) {
   if (def.write) {
     var lock = LockService.getScriptLock();
     try { lock.waitLock(45000); } catch (e) { throw new ApiError('The server is busy right now. Please try again in a moment.', 'busy'); }
-    try { return def.fn(p, user); } finally { lock.releaseLock(); }
+    _locked = true;
+    try { return def.fn(p, user); } finally { _locked = false; lock.releaseLock(); }
   }
   return def.fn(p, user);
 }
@@ -327,8 +360,8 @@ function removeRows(t, list) {
   list.slice().sort(function (a, b) { return b._row - a._row; }).forEach(function (o) { sheet(t).deleteRow(o._row); });
   delete _cache[t]; bump(t);
 }
-function logEvent(u, action, detail) {
-  try { insert('Log', { ts: now(), user: u ? u.username : '-', action: action, detail: clip(detail, 500) }); } catch (e) {}
+function logEvent(u, action, detail, ref) {
+  try { insert('Log', { ts: now(), user: u ? u.username : '-', action: action, detail: clip(detail, 500), ref: ref || '' }); } catch (e) {}
 }
 
 /* settings */
@@ -813,7 +846,7 @@ function scoreQuiz(qs, ans) {
     var a = ans ? ans[i] : null;
     if (a === undefined || a === null || a === '') return;
     if (q.t === 'short') {
-      var ok = String(q.a).split('|').map(function (x) { return S(x).toLowerCase(); });
+      var ok = (Array.isArray(q.a) ? q.a : String(q.a).split('|')).map(function (x) { return S(x).toLowerCase(); });
       if (ok.indexOf(S(a).toLowerCase()) >= 0) score += m;
     } else if (Number(a) === Number(q.a)) score += m;
   });
@@ -829,6 +862,7 @@ function finishAttempt(a, q, ans, late) {
 def('s.quizStart', STUDENT, true, function (p, u) {
   var q = find('Quizzes', S(p.quizId));
   if (!q || q.cls !== u.cls || !q.published) throw new ApiError('Quiz not found', 'bad');
+  if (!legacyOK(q)) throw new ApiError('This quiz needs the new version of the app. Please close and reopen the app (or refresh the page).', 'bad');
   var mine = where('Attempts', function (a) { return a.quizId === q.id && a.studentId === u.id; });
   var running = mine.filter(function (a) { return a.status === 'started'; })[0];
   var nowMs = Date.now();
@@ -1133,7 +1167,7 @@ def('users.profile', STAFF, false, function (p, u) {
   if (!viewStudent(u, x)) throw forbid('This student is not in your classes');
   var asg = where('Assignments', function (a) { return a.cls === x.cls; }), subs = {};
   where('Submissions', function (s) { return s.studentId === x.id; }).forEach(function (s) { subs[s.assignmentId] = s; });
-  var attempts = where('Attempts', function (a) { return a.studentId === x.id && a.status !== 'started'; });
+  var attempts = where('Attempts', function (a) { return a.studentId === x.id && a.status !== 'started' && isFormal(a); });
   var quizzes = {}; rows('Quizzes').forEach(function (q) { quizzes[q.id] = q; });
   var recsMarks = where('Marks', function (m) { return m.studentId === x.id; });
   var got = 0, max = 0; recsMarks.forEach(function (m) { if (m.marks !== null) { got += m.marks; max += m.max; } });
@@ -1180,7 +1214,7 @@ function checkQuestions(qs) {
 var CONTENT = {
   materials:     { t: 'Materials',     fields: ['cls', 'subject', 'title', 'kind', 'url', 'body'], req: ['cls', 'title'], label: 'Material' },
   assignments:   { t: 'Assignments',   fields: ['cls', 'subject', 'title', 'body', 'due', 'maxMarks', 'url', 'rubric'], req: ['cls', 'title'], label: 'Assignment' },
-  quizzes:       { t: 'Quizzes',       fields: ['cls', 'subject', 'title', 'minutes', 'questions', 'openFrom', 'openTill', 'maxAttempts', 'shuffle', 'showAnswers', 'published'], req: ['cls', 'title'], label: 'Quiz' },
+  quizzes:       { t: 'Quizzes',       fields: ['cls', 'subject', 'title', 'minutes', 'questions', 'openFrom', 'openTill', 'maxAttempts', 'shuffle', 'showAnswers', 'published', 'cfg'], req: ['cls', 'title'], label: 'Quiz' },
   announcements: { t: 'Announcements', fields: ['cls', 'title', 'body', 'pinned'], req: ['cls', 'title'], label: 'Announcement' },
   timetable:     { t: 'Timetable',     fields: ['cls', 'section', 'day', 'period', 'start', 'end', 'subject', 'teacher'], req: ['cls', 'day', 'period'], label: 'Timetable entry' },
   subjects:      { t: 'Subjects',      fields: ['cls', 'name'], req: ['cls', 'name'], label: 'Subject' }
@@ -1213,8 +1247,8 @@ Object.keys(CONTENT).forEach(function (key) {
         var o = clean(a); o.submitted = mine.length; o.graded = mine.filter(function (s) { return s.marks !== null; }).length; return tag(o, a);
       });
     } else if (key === 'quizzes') {
-      var at = rows('Attempts');
-      list = list.map(function (q) { var o = clean(q); o.attempts = at.filter(function (a) { return a.quizId === q.id && a.status !== 'started'; }).length; o.status = quizStatus(q); o.questionCount = (o.questions || []).length; return tag(o, q); });
+      var cnt = {}; rows('Attempts').forEach(function (a) { if (a.status !== 'started') cnt[a.quizId] = (cnt[a.quizId] || 0) + 1; });
+      list = list.map(function (q) { var o = quizOut(q, u, !p.full); o.attempts = cnt[q.id] || 0; return tag(o, q); });
     } else list = list.map(function (r) { return tag(clean(r), r); });
     if (key === 'timetable') return list.sort(function (a, b) { return a.period - b.period; });
     return list.sort(function (a, b) { return (a.createdAt || '') < (b.createdAt || '') ? 1 : -1; });
@@ -1223,16 +1257,13 @@ Object.keys(CONTENT).forEach(function (key) {
     var d = p.item || {}, existing = d.id ? find(c.t, d.id) : null;
     if (d.id && !existing) throw new ApiError(c.label + ' not found', 'bad');
     if (existing) gateContent(key, u, existing.cls, existing.subject);
+    var snap = existing && key === 'quizzes' ? JSON.parse(JSON.stringify(existing)) : existing;   // the row object is edited in place below
     var o = existing || { id: newId(), createdBy: u.id, createdAt: now() };
     c.fields.forEach(function (f) { if (d[f] !== undefined) o[f] = toType(c.t, f, d[f]); });
     c.req.forEach(function (f) { if (!S(o[f]) && o[f] !== 0) throw new ApiError(f + ' is required', 'bad'); });
     if (key === 'announcements') o.cls = S(o.cls).toUpperCase() === 'ALL' ? 'ALL' : S(o.cls);
     gateContent(key, u, o.cls, o.subject);
-    if (key === 'quizzes') {
-      o.questions = checkQuestions(o.questions);
-      o.minutes = Math.max(0, Math.round(num(o.minutes, 0)));
-      o.maxAttempts = Math.max(1, Math.round(num(o.maxAttempts, 1)));
-    }
+    if (key === 'quizzes') prepQuiz(o, snap, u, d);
     if (key === 'assignments') {
       o.maxMarks = num(o.maxMarks, 10);
       var rb = Array.isArray(o.rubric) ? o.rubric : [];
@@ -1247,8 +1278,9 @@ Object.keys(CONTENT).forEach(function (key) {
     }
     if (key === 'timetable') { o.section = S(o.section).toUpperCase() || '*'; o.period = Math.round(num(o.period, 1)); }
     if (existing) update(c.t, o); else insert(c.t, o);
-    logEvent(u, key + (existing ? '.update' : '.create'), (o.title || o.name || o.day || '') + '');
-    return clean(o);
+    if (key === 'quizzes') quizSaved(o, snap, u);
+    else logEvent(u, key + (existing ? '.update' : '.create'), (o.title || o.name || o.day || '') + '');
+    return key === 'quizzes' ? quizOut(o, u) : clean(o);
   });
   def(key + '.del', STAFF, true, function (p, u) {
     var x = find(c.t, S(p.id));
@@ -1256,8 +1288,8 @@ Object.keys(CONTENT).forEach(function (key) {
     gateContent(key, u, x.cls, x.subject);
     removeRows(c.t, [x]);
     if (key === 'assignments') removeRows('Submissions', where('Submissions', function (s) { return s.assignmentId === x.id; }));
-    if (key === 'quizzes') removeRows('Attempts', where('Attempts', function (a) { return a.quizId === x.id; }));
-    logEvent(u, key + '.delete', (x.title || x.name || '') + '');
+    if (key === 'quizzes') quizDeleted(x, u);
+    else logEvent(u, key + '.delete', (x.title || x.name || '') + '');
     return { ok: true };
   });
 });
@@ -1545,7 +1577,7 @@ function studentReport(x) {
   where('Submissions', function (s) { return s.studentId === x.id; }).forEach(function (s) { subs[s.assignmentId] = s; });
   var qz = {}; rows('Quizzes').forEach(function (q) { qz[q.id] = q; });
   var best = {};
-  where('Attempts', function (a) { return a.studentId === x.id && a.status !== 'started'; }).forEach(function (a) { if (!best[a.quizId] || a.score > best[a.quizId].score) best[a.quizId] = a; });
+  where('Attempts', function (a) { return a.studentId === x.id && a.status !== 'started' && isFormal(a) && shownTo(a); }).forEach(function (a) { if (!best[a.quizId] || a.score > best[a.quizId].score) best[a.quizId] = a; });
   var exams = marksFor(x.id), subj = {};
   exams.forEach(function (e) { e.items.forEach(function (i) { if (i.marks === null) return; var k = subj[i.subject] = subj[i.subject] || { subject: i.subject, got: 0, max: 0 }; k.got += i.marks; k.max += i.max; }); });
   return {
@@ -1576,7 +1608,7 @@ function classRows(students) {
   rows('Marks').forEach(function (m) { if (ids[m.studentId] && m.marks !== null) { var k = marks[m.studentId] = marks[m.studentId] || { g: 0, m: 0 }; k.g += m.marks; k.m += m.max; } });
   rows('Submissions').forEach(function (s) { if (ids[s.studentId]) (subs[s.studentId] = subs[s.studentId] || {})[s.assignmentId] = s; });
   rows('Attempts').forEach(function (a) {
-    if (!ids[a.studentId] || a.status === 'started' || !a.total) return;
+    if (!ids[a.studentId] || a.status === 'started' || !a.total || !isFormal(a)) return;
     var key = a.studentId + '|' + a.quizId, v = a.score / a.total;
     if (!(key in qmax) || v > qmax[key]) qmax[key] = v;
   });
@@ -1634,7 +1666,7 @@ def('analytics.overview', STAFF, false, function (p, u) {
   // quiz averages (recent 8)
   var qs = rows('Quizzes').filter(function (q) { return cnt[q.cls] && (!cls || q.cls === cls); }).sort(function (a, b) { return a.createdAt < b.createdAt ? 1 : -1; }).slice(0, 8);
   var agg = {};
-  rows('Attempts').forEach(function (a) { if (!ids[a.studentId] || a.status === 'started' || !a.total) return; var k = agg[a.quizId] = agg[a.quizId] || { s: 0, t: 0, n: 0 }; k.s += a.score; k.t += a.total; k.n++; });
+  rows('Attempts').forEach(function (a) { if (!ids[a.studentId] || a.status === 'started' || !a.total || !isFormal(a)) return; var k = agg[a.quizId] = agg[a.quizId] || { s: 0, t: 0, n: 0 }; k.s += a.score; k.t += a.total; k.n++; });
   out.quizAvg = qs.map(function (q) { var k = agg[q.id]; return { title: q.title, cls: q.cls, attempts: k ? k.n : 0, pct: k ? pct(k.s, k.t) : null }; }).reverse();
   // at-risk + engagement
   var cr = classRows(st);
@@ -1684,8 +1716,8 @@ def('export.csv', STAFF, false, function (p, u) {
     var q = find('Quizzes', S(p.quizId)); if (!q) throw new ApiError('Quiz not found', 'bad');
     if (!classAllowed(u, q.cls)) throw forbid('This quiz is not in your classes');
     var nm = nameMap();
-    var at = where('Attempts', function (a) { return a.quizId === q.id && a.status !== 'started' && nm[a.studentId] && reportStudent(u, nm[a.studentId]); }).map(function (a) { var s = nm[a.studentId] || {}; return [s.cls, s.section, s.roll, s.name, a.score, a.total, a.status]; });
-    return { filename: 'quiz-' + stamp + '.csv', csv: toCsv(['Class', 'Section', 'Roll', 'Name', 'Score', 'Out of', 'Status'], at) };
+    var at = where('Attempts', function (a) { return a.quizId === q.id && a.status !== 'started' && nm[a.studentId] && reportStudent(u, nm[a.studentId]); }).map(function (a) { var s = nm[a.studentId] || {}; return [s.cls, s.section, s.roll, s.name, a.score, a.total, a.status, a.late ? 'late' : '']; });
+    return { filename: 'quiz-' + stamp + '.csv', csv: toCsv(['Class', 'Section', 'Roll', 'Name', 'Score', 'Out of', 'Status', 'Late'], at) };
   }
   if (kind === 'assignment') {
     var a2 = find('Assignments', S(p.assignmentId)); if (!a2) throw new ApiError('Assignment not found', 'bad');

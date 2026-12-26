@@ -17,7 +17,7 @@
   /* ================= content screen ================= */
   VIEWS.content = function (box) {
     var tab = S.tab.content, cls = S.tab.cls;
-    var adders = { materials: ['Add lesson', function () { openMaterial(); }], assignments: ['New homework', function () { openAssignment(); }], quizzes: ['New quiz', function () { openQuiz(); }], announcements: ['New notice', function () { openNotice(); }] };
+    var adders = { materials: ['Add lesson', function () { openMaterial(); }], assignments: ['New homework', function () { openAssignment(); }], quizzes: ['New quiz', function () { ADM.openQuiz(); }], announcements: ['New notice', function () { openNotice(); }] };
     box.appendChild(ADM.head('Content', ADM.addBtn(adders[tab][0], adders[tab][1], tab === 'announcements' ? 'notice' : 'content')));
     var seg = h('div', { class: 'seg' });
     [['materials', 'Lessons'], ['assignments', 'Homework'], ['quizzes', 'Quizzes'], ['announcements', 'Notices']].forEach(function (t) {
@@ -51,7 +51,7 @@
     },
     quizzes: function (q) {
       var kind = { draft: 'warn', open: 'ok', upcoming: 'info', closed: 'bad' }[q.status] || '';
-      return h('div', { class: 'item', onclick: function () { quizSheet(q); } }, h('div', { class: 'ic' }, LMS.icon('quiz')),
+      return h('div', { class: 'item', onclick: function () { (ADM.quizSheet || quizSheet)(q); } }, h('div', { class: 'ic' }, LMS.icon('quiz')),
         h('div', { class: 'body' }, h('div', { class: 't' }, q.title), h('div', { class: 's' }, [clsLabel(q.cls), q.subject, q.questionCount + ' questions', q.minutes ? q.minutes + ' min' : 'untimed', q.attempts + ' taken'].filter(Boolean).join(' - '))),
         h('div', { class: 'end' }, LMS.badge(q.status === 'draft' ? 'Draft' : q.status.charAt(0).toUpperCase() + q.status.slice(1), kind)));
     },

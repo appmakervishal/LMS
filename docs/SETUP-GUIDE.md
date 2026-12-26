@@ -33,7 +33,7 @@ There are no groups or labels for students anywhere: every lesson, quiz and resu
 ## Step 1 - Backend (Google Apps Script) - about 10 minutes
 
 1. Open <https://script.google.com> while signed in to the Google account that should **own** the school data, and click **New project**. Name it `School LMS`.
-2. Delete the sample code. Open `1-backend/Code.gs` from this package, copy everything, and paste it into the editor. Save.
+2. Delete the sample code. The backend is now **four files**. Paste `Code.gs` (from `backend/` in this package) into the editor and Save. Then click the **+** next to *Files* -> **Script**, name it `Qengine` and paste `Qengine.gs`; do the same for `Exam` (`Exam.gs`) and `Exam2` (`Exam2.gs`). All four must be present, or the exam features will not work.
 3. Click the gear icon (**Project Settings**) and tick **Show "appsscript.json" manifest file in editor**. Go back to the editor, open `appsscript.json`, replace its content with the file from this package, and save. (This sets the India time zone and the permissions needed.)
 4. In the function drop-down at the top choose **`setup`** and click **Run**. Google asks you to authorize: *Review permissions -> choose your account -> Advanced -> Go to School LMS (unsafe) -> Allow*. (It says "unsafe" only because you wrote the script yourself and it has not been through Google's review.)
 5. Open **Execution log** (bottom of the editor). It prints a Google Sheet link and:
@@ -50,7 +50,7 @@ There are no groups or labels for students anywhere: every lesson, quiz and resu
 
 > **Never share the Google Sheet "VVM LMS Data" with students or other teachers.** It contains the user list. All access should go through the app and website.
 
-**Updating the backend later:** paste the new code, then **Deploy -> Manage deployments -> pencil icon -> Version: New version -> Deploy**. The URL stays the same. Run `setup` again after an update (it is safe to repeat).
+**Updating the backend later:** paste the new code into all four files, then **Deploy -> Manage deployments -> pencil icon -> Version: New version -> Deploy**. The URL stays the same. Run `setup` again after an update (it is safe to repeat).
 
 ---
 
@@ -171,9 +171,29 @@ A teacher with nothing assigned sees an empty app and a message asking them to c
 3. Create the other roles from People -> Add: HM / AHM (choose the compartment), Developer, Tester.
 4. Publish the new student website (`gh-pages` branch) and install the new `LMS-Admin.apk` over the old one.
 
+## Upgrading from version 3 to version 4 - exams, AI questions, monitoring (existing data is kept)
+
+1. In Apps Script replace `Code.gs`, and add the three new script files `Qengine`, `Exam`, `Exam2` (see Step 1). **Save**, run **`setup`** once, then **Deploy -> Manage deployments -> pencil -> New version -> Deploy**. Old quizzes keep working: they appear as normal exams. Old question-bank entries become approved bank questions.
+2. Publish the new student website (`gh-pages` branch) and install the new `LMS-Admin.apk` over the old one. Students may need to refresh once (the site updates itself).
+3. Nothing else changes: logins, classes, roles and marks stay as they were. Teachers get a new **monitor** permission automatically with their role (see *Roles*).
+
+### What is new in version 4
+
+- **Three kinds of quiz** (Content -> Quizzes): *Examination* (timed by the server, sections, question palette, mark for review, negative and part marking, shuffling, auto-save and recovery, result and answer release controls, security monitoring), *Practice* (unlimited tries, instant feedback, hints, retry wrong answers, bookmarks, progress) and *Competition* (live, you run it question by question from the **Competition console**, speed points, leaderboard and printable results).
+- **Nine question types:** multiple choice, multiple answer, true/false, short answer, fill in the blanks, matching, ordering, assertion-reason, numerical. Passages / case studies and pictures attach to any question.
+- **AI Question Generator** (More -> *AI question generator*, or Content -> Quizzes). A guided wizard builds a ready-to-use **prompt** from your class, chapter, source material, question counts, difficulty, marks and thinking levels. You copy it into **any** chat AI (ChatGPT, Gemini, Claude...), copy the reply, and press **Paste AI response**. The app reads JSON, JSON inside a code block, plain numbered text or CSV, then **checks every question**, shows a preview, lets you edit, reorder, reject, or mark "Teacher checked", and offers a **repair message** to send back if the AI got the format wrong. Nothing is saved until you approve it, nothing is published automatically, and questions that are not valid can never be imported by accident. AI questions are saved as **drafts**; you approve them in the *Question bank* before students can practise them. This works with no API key and no extra cost.
+- **Verification labels** on every question: *Not checked*, *Teacher checked*, *Official source checked*. The app never writes "verified" by itself; the label records what **you** did.
+- **Question bank:** filter by class, subject, chapter, topic, type, difficulty, status and tag; preview as a student; edit; duplicate; bulk import/export; usage history; earlier versions you can restore; a warning when a question is almost the same as an existing one. Quizzes keep their own copy of each question, so editing the bank never changes a quiz that students have already taken.
+- **Monitoring (teachers/HM):** *Live monitor* (who is writing, time left, answers saved, warnings, connection), event history per student, **Security report** (CSV and a printable summary), **Mark written answers**, **Results and analysis** (averages, spread, hardest questions, question-by-question, who did not attempt), results CSV, printable reports with the school name and logo, and **Exam history** (an audit trail of who changed or published what).
+- **Student site:** Exams / Practice / My progress tabs, an instructions screen, a question palette, English and Tamil interface (Tamil text was translated by the assistant: please have a Tamil teacher read it), resume after a refresh or phone call, and a certificate for competition winners.
+
+### Optional: let the app ask an AI for you (not needed)
+
+Copy-and-paste always works. If you also want a button that calls an AI directly, open Apps Script -> Project Settings -> **Script properties** and add, for example, `AI_OPENAI_KEY` (and optionally `AI_OPENAI_MODEL`), or `AI_GEMINI_KEY`, `AI_ANTHROPIC_KEY`, or `AI_CUSTOM_URL` + `AI_CUSTOM_KEY` for any compatible service. The key stays inside Google's server and is never sent to the phone or the website. The app limits each teacher to 12 AI requests an hour. *This direct link was tested only against a simulated AI, not a live service, so try one request yourself before relying on it.*
+
 ## Adding the school logo
 
-Send your logo as a PNG (a transparent background is best). Put it in `tools/` and run `python3 tools/set-logo.py school-logo.png`. It creates `img/logo.png` for the website and the app (shown on the sign-in pages and the student menu), the home-screen icons and the Android launcher icons. Then rebuild the APK and publish the website. Until a logo is added, a plain book icon is shown. (This package contains no school logo yet: it needs the original file from the school.)
+Send your logo as a PNG (a transparent background is best). Put it in `tools/` and run `python3 tools/set-logo.py school-logo.png`. It creates `img/logo.png` for the website and the app (shown on the sign-in pages and the student menu), the home-screen icons and the Android launcher icons. Then rebuild the APK and publish the website. Until a logo is added, a plain book icon is shown. (This package contains no school logo file. The apps try `img/logo.png` first and then, as a convenience, a logo address found on the school's partner website. That address was **not verified**, so if the wrong image or no image appears, send the original PNG and use the command above.)
 
 ---
 
@@ -186,8 +206,9 @@ Send your logo as a PNG (a transparent background is best). Put it in `tools/` a
 - **Google limits:** a free Google account allows roughly 20,000 script runs a day, ample for a few hundred students. A Google Workspace (school) account has higher limits.
 - **Uploads:** student photos are shrunk on the phone; files up to 8 MB. Teacher uploads up to 12 MB. Files are saved in a Drive folder `VVM LMS Uploads` in your account and shared as **"anyone with the link can view"** - nobody can guess the link, but anyone *given* the link can open it.
 - **Wrong passwords:** after 6 wrong attempts the username is locked for 10 minutes. Resetting the password clears the lock.
-- **Quiz timer:** it runs from the moment the quiz is started (checked by the server, so closing and reopening the page does not reset it). Answers are marked on the server, never on the phone.
-- **Security level:** suitable for classroom practice and homework. It is not designed as a locked-down exam system (students could still look things up on another device).
+- **Exam timer:** the server decides the finish time, so closing and reopening the page does not give extra time. A submission that arrives within 3 minutes after the end (for example after a weak network) is accepted and marked "late" for you to see. Marks are always calculated on the server, never on the phone, and answers are never sent to a student's phone before you release them.
+- **Exam size:** each "start exam" is processed one at a time by Google. About **40-150 students starting the same exam at the same moment** works, but the last ones may wait several seconds. For bigger groups, stagger classes by a few minutes. Auto-saving while writing is light and does not queue. Live competitions are comfortable up to roughly **60 players**.
+- **What exam monitoring can and cannot do:** a website cannot see other apps, other devices, a second phone, or a person sitting next to the student. The app records things a browser *can* know (leaving the tab, leaving full screen, going offline, opening the exam on a second device, reloading) and shows them as **events, not proof**. They never change marks and never accuse anyone; the student is told clearly beforehand what is recorded. Use them to start a conversation, and combine them with seating and invigilation for important exams. Practice mode is not monitored at all.
 - **Backups:** the Google Sheet holds everything. Use *File -> Make a copy* now and then (for example at the end of each term).
 - **Keep safe:** `3-admin-app/source/signing/` holds the key that signs the APK. Keep it private. If you ever lose it, you can still build a new APK, but phones would need the old app uninstalled first.
 
@@ -210,11 +231,8 @@ On a Linux computer: `sudo apt-get install aapt apksigner zipalign dalvik-exchan
 
 ## What was tested
 
-All three parts were tested before delivery:
-
-- **Roles:** 43 automated checks of the privilege rules (who may create which accounts, teacher class + subject limits, HM compartment limits, Grade 2 restrictions, read-only tester with hidden phone numbers, developer raw-data protections, live role changes, upgrade of old Teacher accounts) and 47 browser checks signing in as each of the six roles.
-- **Backend:** 69 older plus 38 further automated checks (compartments, caching, question bank, shuffled options, rubric grading, student questions, reports, analytics, CSV with spreadsheet-formula protection, and a 500-student load run showing 0 spreadsheet reads for a warm student dashboard). Earlier: 69 checks run against the real script code with a stand-in for Google Sheets/Drive - logins, locking, roles, grading, quiz marking, attendance, marks, uploads, password rules.
-- **Student website and admin interface:** about 130 checks in a real browser at phone, tablet and laptop sizes (no sideways scrolling anywhere, keyboard use, printing a report to PDF), including a simulated Android bridge and the Junior (Primary) look.
+- **Exam engine and backend:** 91 checks of the question engine (all nine types, parsing, validation, prompt builder, AI-reply importer), 47 + 42 checks of the exam backend (server timer, shuffling, autosave, late submission, idempotent submit, sessions, security events, result release, practice, bookmarks, competition, bank, analytics, CSV, audit, AI templates, a mocked AI per provider with rate limit, and a 150-student load run), and 69 + 26 + 43 older backend and role checks.
+- **Browser tests (real Chromium at phone and laptop sizes):** 30 checks of the student exam experience (all nine types, palette, result, review, reload recovery, offline, Tamil, attempt limit, practice, live competition), 49 checks of the new admin screens (AI wizard, importing a broken and then a good AI reply, repair message, question bank, live monitor, results, security report, marking, competition console, history), plus the older admin, student, role, responsive and bulk-import suites (all passing).
 - **APK:** builds, is signed (v3), declares Android 10+ (`minSdk 29`).
 
-**Not yet done:** I could not run the APK on a real phone or the script on real Google servers from here. Please do a 10-minute trial first: set up, create 2 test students, make one homework and one quiz, and try them from a phone before announcing it to the class.
+**Not done (please be aware):** I could not run the APK on a real phone or the script on real Google servers from here, and the optional direct-AI button was tested only with a simulated AI. The school logo address is unverified (see *Adding the school logo*). The Tamil interface text needs a teacher's review. Please do a 15-minute trial first: set up, create 2 test students, make a short exam with the AI generator, take it from a phone, and look at the live monitor and results, before announcing it to the class.

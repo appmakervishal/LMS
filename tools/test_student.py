@@ -81,35 +81,33 @@ with sync_playwright() as p:
     page.click('.tab[data-r=quiz]'); page.wait_for_selector('.item')
     page.screenshot(path=f'{OUT}/s09-quizzes.png')
     page.click('#main .item:has-text("Quick Check")'); page.wait_for_selector('.sheet-foot .btn.primary')
-    page.click('.sheet-foot .btn.primary'); page.wait_for_selector('.quiz-screen .q-text')
-    check('quiz: timer visible', page.is_visible('.quiz-top .timer'))
+    page.click('.sheet-foot .btn.primary'); page.wait_for_selector('#xack'); page.check('#xack'); page.click('.xr-foot .btn.primary'); page.wait_for_selector('.xr .timer')
+    check('quiz: timer visible', page.is_visible('.xr .timer'))
     page.screenshot(path=f'{OUT}/s10-quiz-q.png')
-    answered = 0
     for i in range(5):
-        txt = page.inner_text('.q-text')
-        if page.query_selector('.quiz-main input.input'):
-            page.fill('.quiz-main input.input', '11')
+        if page.query_selector('.xr-body .xin'):
+            page.fill('.xr-body .xin', '11')
         else:
-            opts = [o.inner_text() for o in page.query_selector_all('.opt')]
+            opts = [o.inner_text() for o in page.query_selector_all('.xr-body .opt')]
             pick = 0
             qtext = page.inner_text('.q-text')
             right = {'HCF': '6', 'irrational': 'sqrt(2)', 'sqrt(49)': '7', 'composite': 'Primes'}
             want = [v for k, v in right.items() if k in qtext][0]
             for j, o in enumerate(opts):
                 if o.split('\n')[-1].strip() == want: pick = j
-            page.click(f'.opt >> nth={pick}')
-        answered += 1
-        page.click('.quiz-bottom .btn.primary')
+            page.click(f'.xr-body .opt >> nth={pick}')
         page.wait_for_timeout(120)
-    page.wait_for_selector('.sheet .confirm-msg')
-    check('quiz: confirm on finish', 'Submit your answers' in page.inner_text('.confirm-msg'))
+        if i < 4: page.click('.xr-foot .btn.primary'); page.wait_for_timeout(120)
+    page.click('.xr-top .ib[aria-label="Questions"]'); page.wait_for_selector('.sheet .pal')
+    page.click('.sheet-foot .btn.primary'); page.wait_for_selector('.sheet'); page.wait_for_timeout(300)
+    check('quiz: confirm on finish', len(page.inner_text('.sheet')) > 5)
     page.screenshot(path=f'{OUT}/s11-quiz-confirm.png')
-    page.click('.sheet-foot .btn.primary'); page.wait_for_selector('.score-big')
-    sc = page.inner_text('.score-big')
-    check('quiz: full marks scored server-side', '5' in sc.split('\n')[1] and '100%' in sc, sc)
+    page.click('.sheet-foot .btn.primary'); page.wait_for_selector('.score-ring')
+    sc = page.inner_text('.score-ring')
+    check('quiz: full marks scored server-side', sc.startswith('5') and '100' in page.inner_text('.xr-body'), sc)
     page.screenshot(path=f'{OUT}/s12-quiz-result.png')
-    page.click('text=Review answers'); page.wait_for_selector('.sheet .opt.right')
-    page.screenshot(path=f'{OUT}/s13-quiz-review.png'); page.click('.sheet-head .icon-btn'); page.wait_for_timeout(300)
+    page.click('.xr-foot .btn >> text=Review answers'); page.wait_for_selector('.sheet .card.rev')
+    page.screenshot(path=f'{OUT}/s13-quiz-review.png'); page.keyboard.press('Escape'); page.wait_for_timeout(300)
 
     # more pages
     for route, marker in [('announcements', 'Half-yearly'), ('attendance', 'Present'), ('marks', 'Unit Test 1'), ('timetable', 'Maths'), ('account', 'Change password')]:

@@ -74,6 +74,7 @@ function create(opts) {
     formatDate(d, tz, fmt) {
       const p = tzParts(d, tz);
       if (fmt === "yyyy-MM-dd'T'HH:mm:ss") return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}:${p.second}`;
+      if (fmt === 'yyyy-MM-dd HH:mm:ss') return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}:${p.second}`;
       if (fmt === 'yyyy-MM-dd') return `${p.year}-${p.month}-${p.day}`;
       if (fmt === 'EEE') return p.weekday;
       throw new Error('mock formatDate: unsupported ' + fmt);
@@ -114,6 +115,7 @@ function create(opts) {
       putAll: (o) => { Object.keys(o).forEach(k => { const v = String(o[k]); if (v.length > 100 * 1024) throw new Error('Argument too large: value'); cache[k] = v; }); },
       remove: (k) => { delete cache[k]; } }) },
     LockService: { getScriptLock: () => ({ waitLock() {}, tryLock() { return true; }, releaseLock() {} }) },
+    UrlFetchApp: { fetch: (url, o) => { if (!sandbox.__fetch) throw new Error('UrlFetchApp not mocked'); return sandbox.__fetch(url, o); } },
     ContentService: { MimeType: { JSON: 'json' }, createTextOutput: (s) => ({ s, setMimeType() { return this; }, getContent() { return this.s; } }) },
     DriveApp: {
       Access: { ANYONE_WITH_LINK: 'ANYONE_WITH_LINK' }, Permission: { VIEW: 'VIEW' },
@@ -122,7 +124,10 @@ function create(opts) {
     }
   };
   const ctx = vm.createContext(sandbox);
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'backend', 'Code.gs'), 'utf8'), ctx, { filename: 'Code.gs' });
+  (opts.files || ['Code.gs', 'Qengine.gs', 'Exam.gs', 'Exam2.gs']).forEach(f => {
+    const fp = path.join(__dirname, '..', 'backend', f);
+    if (fs.existsSync(fp)) vm.runInContext(fs.readFileSync(fp, 'utf8'), ctx, { filename: f });
+  });
 
   return {
     ctx, books, props, cache, files, counters,

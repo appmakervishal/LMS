@@ -48,7 +48,7 @@
   LMS.mkErr = mkErr;
 
   // read-only actions are safe to repeat once if Google returns a transient error page
-  var SAFE = /^(config|me|stats|subjects\.list|s\.(dashboard|materials|assignments|announcements|quizzes|attendance|marks|timetable)|[a-z]+\.list|users\.profile|attendance\.(get|report)|marks\.(exams|sheet)|settings\.get|quizzes\.results|submissions\.list)$/;
+  var SAFE = /^(config|me|stats|x\.(list|info|sync|result|review|stats|recommend|notifs|practiceMenu|bookmarks)|c\.(state|history)|subjects\.list|s\.(dashboard|materials|assignments|announcements|quizzes|attendance|marks|timetable)|[a-z]+\.list|users\.profile|attendance\.(get|report)|marks\.(exams|sheet)|settings\.get|quizzes\.results|submissions\.list)$/;
   LMS.call = function (action, params, _retried) {
     var payload = {}, k;
     for (k in (params || {})) payload[k] = params[k];
@@ -102,7 +102,7 @@
       users: 'M9 11a4 4 0 100-8 4 4 0 000 8zM2 21a7 7 0 0114 0M17 3.5a4 4 0 010 7M22 21a7 7 0 00-4-6.3', plus: 'M12 5v14M5 12h14', check: 'M5 13l4 4L19 7', x: 'M6 6l12 12M18 6L6 18',
       back: 'M15 5l-7 7 7 7', edit: 'M4 20h4L19 9l-4-4L4 16zM13 7l4 4', trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13', link: 'M10 14a4 4 0 005.7 0l3-3a4 4 0 00-5.7-5.7L12 6.3M14 10a4 4 0 00-5.7 0l-3 3A4 4 0 0011 18.7L12 17.7',
       file: 'M6 3h8l5 5v13H6zM14 3v5h5', video: 'M3 6h12v12H3zM15 10l6-3v10l-6-3', logout: 'M9 4H5v16h4M16 8l4 4-4 4M20 12H9', gear: 'M12 15a3 3 0 100-6 3 3 0 000 6zM19 12l2-1-2-4-2 1-2-1V5h-4v2l-2 1-2-1-2 4 2 1v2l-2 1 2 4 2-1 2 1v2h4v-2l2-1 2 1 2-4-2-1z',
-      search: 'M11 4a7 7 0 100 14 7 7 0 000-14zM20 20l-4-4', share: 'M12 3v12M8 7l4-4 4 4M5 13v7h14v-7', key: 'M14 10a4 4 0 11-2 3.4L4 21v-3l2-2 1-1h2l3-3', upload: 'M12 16V4M7 9l5-5 5 5M5 20h14', clipboard: 'M9 4h6v3H9zM7 5H5v16h14V5h-2'
+      search: 'M11 4a7 7 0 100 14 7 7 0 000-14zM20 20l-4-4', eye: 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 9a3 3 0 100 6 3 3 0 000-6z', play: 'M7 4l13 8-13 8z', shield: 'M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z', share: 'M12 3v12M8 7l4-4 4 4M5 13v7h14v-7', key: 'M14 10a4 4 0 11-2 3.4L4 21v-3l2-2 1-1h2l3-3', upload: 'M12 16V4M7 9l5-5 5 5M5 20h14', clipboard: 'M9 4h6v3H9zM7 5H5v16h14V5h-2'
     };
     var s = size || 22;
     var ns = 'http://www.w3.org/2000/svg', svg = document.createElementNS(ns, 'svg');
@@ -364,19 +364,36 @@
   /* download a CSV the server built (works in the browser and in the Android app) */
   LMS.saveCsv = function (d) { LMS.saveFile(d.filename, '\ufeff' + d.csv, 'text/csv'); LMS.toast('Saved ' + d.filename, 'ok'); };
 
-  /* ---------- school logo: if img/logo.png exists it replaces the placeholder icon (see tools/set-logo.py) ---------- */
+  /* ---------- school logo ----------
+     Order: img/logo.png (put the real file there with tools/set-logo.py) -> the school's website logo -> placeholder icon.
+     Nothing is drawn or invented: if neither image loads, the plain placeholder stays. */
+  var LOGO_URLS = ['img/logo.png', 'https://velammalnexus.com/wp-content/uploads/2023/10/velammal-vidalaya.png'];
+  var logoWait = [], logoDone = false;
+  LMS.logoUrl = '';
+  function fillLogo(box) {
+    if (!LMS.logoUrl || box.classList.contains('has-img')) return;
+    var im = new Image(); im.alt = 'School logo'; im.referrerPolicy = 'no-referrer'; im.src = LMS.logoUrl;
+    box.classList.add('has-img'); box.textContent = ''; box.appendChild(im);
+  }
+  LMS.logoEl = function (cls) {
+    var box = document.createElement('span'); box.className = 'logo-mark ' + (cls || '');
+    box.appendChild(LMS.icon ? LMS.icon('book', 18) : document.createTextNode(''));
+    if (LMS.logoUrl) fillLogo(box); else if (!logoDone) logoWait.push(box);
+    return box;
+  };
   LMS.logoInit = function () {
-    var probe = new Image();
-    probe.onload = function () {
-      function apply() {
-        [].forEach.call(document.querySelectorAll('.logo:not(.has-img), .sb-logo:not(.has-img)'), function (box) {
-          var im = new Image(); im.alt = 'School logo'; im.src = probe.src; box.classList.add('has-img'); box.textContent = ''; box.appendChild(im);
-        });
-      }
-      apply();
-      try { new MutationObserver(apply).observe(document.body, { childList: true, subtree: true }); } catch (e) {}
-    };
-    probe.src = 'img/logo.png';
+    var i = 0;
+    (function next() {
+      if (i >= LOGO_URLS.length) { logoDone = true; return; }
+      var probe = new Image(), url = LOGO_URLS[i++]; probe.referrerPolicy = 'no-referrer';
+      probe.onload = function () {
+        LMS.logoUrl = url; logoDone = true;
+        function apply() { [].forEach.call(document.querySelectorAll('.logo:not(.has-img), .sb-logo:not(.has-img), .logo-mark:not(.has-img)'), fillLogo); }
+        apply(); logoWait = [];
+        try { new MutationObserver(apply).observe(document.body, { childList: true, subtree: true }); } catch (e) {}
+      };
+      probe.onerror = next; probe.src = url;
+    })();
   };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', LMS.logoInit); else LMS.logoInit();
   LMS.isNative = !!NB;

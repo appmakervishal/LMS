@@ -67,6 +67,7 @@
     if (S.user.mustChange) return forceChange();
     buildShell();
     route();
+    setTimeout(offerResume, 400);
   }
 
   /* ---------- login ---------- */
@@ -332,160 +333,16 @@
     m = LMS.sheet({ title: a.title, body: body, footer: foot });
   }
 
-  /* ---------- QUIZZES ---------- */
+  /* ---------- QUIZZES / EXAMS / PRACTICE / COMPETITIONS (see exam-core.js, exam-views.js) ---------- */
   VIEWS.quiz = function (box) {
-    box.appendChild(pageHead('Quizzes'));
-    var holder = h('div'); box.appendChild(holder);
-    loadInto(holder, 'quizzes', 's.quizzes', {}, function (list, el) {
-      if (!list.length) { el.appendChild(LMS.empty('No quizzes yet', 'New quizzes will show up here.', 'quiz')); return; }
-      el.className = 'list-grid';
-      var open = list.filter(function (q) { return q.status === 'open' || q.inProgress; }), rest = list.filter(function (q) { return open.indexOf(q) < 0; });
-      if (open.length) el.appendChild(h('div', { class: 'section-title', style: 'margin-top:4px' }, h('h2', null, 'Open now')));
-      open.forEach(function (q) { el.appendChild(quizItem(q)); });
-      if (rest.length) el.appendChild(h('div', { class: 'section-title' }, h('h2', null, 'Other quizzes')));
-      rest.forEach(function (q) { el.appendChild(quizItem(q)); });
-    });
+    VVMX.view(box, { pageHead: pageHead, loadInto: loadInto, ico: ico, user: function () { return S.user; }, reload: function () { clearCache(); route(); } });
   };
-  function quizItem(q) {
-    var left = q.maxAttempts - q.used, st;
-    if (q.inProgress) st = LMS.badge('In progress', 'warn');
-    else if (q.status === 'upcoming') st = LMS.badge('Opens ' + LMS.fmtDT(q.openFrom), 'info');
-    else if (q.status === 'closed' && !q.best) st = LMS.badge('Closed', 'bad');
-    else if (q.best) st = LMS.badge(q.best.score + ' / ' + q.best.total, 'ok');
-    else st = LMS.badge('Open', 'ok');
-    return h('div', { class: 'item', onclick: function () { quizDetail(q); } }, h('div', { class: 'ic' }, ico(q.subject, 'quiz')),
-      h('div', { class: 'body' }, h('div', { class: 't' }, q.title), h('div', { class: 's' }, [q.subject, q.questionCount + ' questions', q.minutes ? q.minutes + ' min' : 'No time limit'].filter(Boolean).join(' - '))), h('div', { class: 'end' }, st));
-  }
-  function quizDetail(q) {
-    var left = q.maxAttempts - q.used, canStart = q.inProgress || (q.status === 'open' && left > 0), m;
-    var body = h('div', null,
-      h('div', { class: 'card flat' },
-        h('div', { class: 'kv' }, h('span', null, 'Questions'), h('b', null, q.questionCount)),
-        h('div', { class: 'kv' }, h('span', null, 'Time'), h('b', null, q.minutes ? q.minutes + ' minutes' : 'No limit')),
-        h('div', { class: 'kv' }, h('span', null, 'Attempts used'), h('b', null, q.used + ' of ' + q.maxAttempts)),
-        q.openTill ? h('div', { class: 'kv' }, h('span', null, 'Closes'), h('b', null, LMS.fmtDT(q.openTill))) : null,
-        q.best ? h('div', { class: 'kv' }, h('span', null, 'Best score'), h('b', null, q.best.score + ' / ' + q.best.total)) : null),
-      q.minutes && canStart ? h('p', { class: 'muted small mt-s' }, 'The timer starts when you press Start and keeps running even if you close the page.') : null,
-      !canStart ? h('div', { class: 'notice mt-s' }, q.status === 'upcoming' ? 'This quiz has not opened yet.' : left <= 0 ? 'You have used all your attempts.' : 'This quiz is closed.') : null);
-    var foot = [];
-    if (q.best && q.showAnswers) foot.push(h('button', { class: 'btn', onclick: function () { m.close(); reviewQuiz(q.best.id); } }, 'Review answers'));
-    if (canStart) foot.push(h('button', { class: 'btn primary', onclick: function () { m.close(); startQuiz(q); } }, q.inProgress ? 'Resume quiz' : 'Start quiz'));
-    m = LMS.sheet({ title: q.title, body: body, footer: foot.length ? foot : null });
-  }
-
-  function startQuiz(q) {
-    var screen = h('div', { class: 'quiz-screen' }, h('div', { class: 'boot', style: 'padding-top:30vh' }, LMS.spinner('Preparing your quiz...')));
-    document.body.appendChild(screen); document.body.classList.add('noscroll');
-    function exit() { if (screen.parentNode) screen.parentNode.removeChild(screen); document.body.classList.remove('noscroll'); window.onbeforeunload = null; clearCache(); route(); }
-    LMS.call('s.quizStart', { quizId: q.id }).then(function (d) { runQuiz(screen, d, exit); }, function (e) { exit(); LMS.fail(e); });
-  }
-
-  function runQuiz(screen, d, exit) {
-    var Q = d.questions, idx = 0, key = 'qa:' + d.attemptId;
-    var ans = {}, k, saved = LMS.store.json(key) || {};
-    for (k in d.saved) ans[k] = d.saved[k];
-    for (k in saved) ans[k] = saved[k];
-    var t0 = (window.performance && performance.now) ? performance.now() : Date.now(), now0 = function () { return (window.performance && performance.now) ? performance.now() : Date.now(); };
-    var remaining0 = d.endsAt ? d.endsAt - d.serverNow : 0, submitting = false, ticker = null;
-    window.onbeforeunload = function () { return 'Quiz in progress'; };
-
-    var timerEl = h('div', { class: 'timer' }), titleEl2 = h('div', { class: 't' }, d.title), bar = h('i');
-    var main = h('div', { class: 'quiz-main' }), palette = h('div', { class: 'palette' });
-    var prev = h('button', { class: 'btn', onclick: function () { go(idx - 1); } }, 'Previous');
-    var next = h('button', { class: 'btn primary', onclick: function () { if (idx < Q.length - 1) go(idx + 1); else confirmSubmit(); } }, 'Next');
-    LMS.clear(screen);
-    screen.appendChild(h('div', { class: 'quiz-top' }, h('div', { class: 'row' }, titleEl2, d.endsAt ? timerEl : null), h('div', { class: 'progress' }, bar)));
-    screen.appendChild(main);
-    screen.appendChild(h('div', { class: 'quiz-bottom' }, palette, h('div', { class: 'btns' }, prev, next)));
-
-    function persist() { LMS.store.setJson(key, ans); }
-    function answered(i) { var a = ans[Q[i].id]; return a !== undefined && a !== null && a !== ''; }
-    function count() { var n = 0; for (var i = 0; i < Q.length; i++) if (answered(i)) n++; return n; }
-    function go(i) { if (i < 0 || i >= Q.length) return; idx = i; draw(); main.scrollTop = 0; }
-    function draw() {
-      var q = Q[idx];
-      LMS.clear(main);
-      main.appendChild(h('div', { class: 'q-no' }, 'Question ' + (idx + 1) + ' of ' + Q.length + (q.m > 1 ? '  -  ' + q.m + ' marks' : '')));
-      main.appendChild(h('div', { class: 'q-text' }, q.q));
-      if (q.img) main.appendChild(h('img', { class: 'q-img', src: q.img, alt: 'Picture for the question', loading: 'lazy', onerror: function (e) { e.target.style.display = 'none'; } }));
-      if (window.speechSynthesis) main.appendChild(h('button', { class: 'speak', type: 'button', onclick: function () { speak(q.q + (q.t === 'short' ? '' : '. ' + q.o.map(function (t, i) { return 'Option ' + String.fromCharCode(65 + i) + '. ' + t; }).join('. '))); } }, '\uD83D\uDD0A Read aloud'));
-      if (q.t === 'short') {
-        main.appendChild(h('input', { class: 'input', placeholder: 'Type your answer', autocomplete: 'off', autocapitalize: 'none', value: ans[q.id] || '', oninput: function (e) { ans[q.id] = e.target.value; persist(); paintPalette(); } }));
-      } else {
-        q.o.forEach(function (text, oi) {
-          main.appendChild(h('button', { class: 'opt' + (ans[q.id] === oi ? ' on' : ''), onclick: function () { ans[q.id] = oi; persist(); draw(); } }, h('span', { class: 'k' }, String.fromCharCode(65 + oi)), h('span', null, text)));
-        });
-        if (answered(idx)) main.appendChild(h('button', { class: 'link-btn', style: 'margin-top:4px', onclick: function () { delete ans[q.id]; persist(); draw(); } }, 'Clear my answer'));
-      }
-      bar.style.width = Math.round((idx + 1) * 100 / Q.length) + '%';
-      prev.disabled = idx === 0; next.textContent = idx === Q.length - 1 ? 'Finish' : 'Next';
-      paintPalette();
-    }
-    function paintPalette() {
-      LMS.clear(palette);
-      Q.forEach(function (x, i) { palette.appendChild(h('b', { class: (answered(i) ? 'done ' : '') + (i === idx ? 'cur' : ''), onclick: function () { go(i); } }, i + 1)); });
-    }
-    function confirmSubmit() {
-      var un = Q.length - count();
-      LMS.confirm(un ? 'You have ' + un + ' unanswered question' + (un > 1 ? 's' : '') + '. Submit anyway?' : 'Submit your answers now? You cannot change them afterwards.', 'Submit').then(function (ok) { if (ok) submit(false); });
-    }
-    function submit(auto) {
-      if (submitting) return; submitting = true; clearInterval(ticker);
-      var overlay = h('div', { class: 'overlay in', style: 'z-index:80' }, h('div', { class: 'card', style: 'padding:26px 30px;margin:auto 20px' }, LMS.spinner(auto ? 'Time is up - submitting...' : 'Submitting...')));
-      document.body.appendChild(overlay);
-      (function attempt(n) {
-        LMS.call('s.quizSubmit', { attemptId: d.attemptId, answers: ans }).then(function (r) {
-          document.body.removeChild(overlay); LMS.store.del(key); window.onbeforeunload = null; result(r);
-        }, function (e) {
-          if ((e.code === 'net' || e.code === 'busy') && n < 3) return setTimeout(function () { attempt(n + 1); }, 2000);
-          document.body.removeChild(overlay); submitting = false;
-          if (e.code === 'net') { LMS.toast('No internet. Your answers are saved on this phone - tap Finish to retry.', 'bad'); if (d.endsAt) ticker = setInterval(tick, 500); }
-          else LMS.fail(e);
-        });
-      })(0);
-    }
-    function result(r) {
-      LMS.clear(screen);
-      var pct = r.total ? Math.round(r.score * 100 / r.total) : 0;
-      var msg = pct >= 80 ? 'Excellent work!' : pct >= 50 ? 'Good effort - keep going!' : 'Keep practising, you will improve!';
-      if (junior()) msg = stars(pct) + '  ' + (pct >= 80 ? 'Super job!' : pct >= 50 ? 'Well done! Try again to get even better.' : 'Nice try! Practise and try again.');
-      var foot = [];
-      if (r.canReview) foot.push(h('button', { class: 'btn', onclick: function () { exit(); reviewQuiz(r.attemptId); } }, 'Review answers'));
-      foot.push(h('button', { class: 'btn primary', onclick: exit }, 'Done'));
-      screen.appendChild(h('div', { class: 'quiz-main' }, h('div', { class: 'score-big' }, h('div', { class: 'muted bold' }, 'Your score'), h('div', null, h('span', { class: 'n' }, r.score), h('span', { class: 'of' }, ' / ' + r.total)),
-        h('div', { class: 'bold', style: 'font-size:20px;margin-top:8px' }, pct + '%'), h('p', { class: 'muted mt-s' }, msg), r.late ? h('div', { class: 'notice mt' }, 'Submitted after the time limit. Your teacher can see this.') : null)));
-      screen.appendChild(h('div', { class: 'quiz-bottom' }, h('div', { class: 'btns' }, foot)));
-    }
-    function tick() {
-      var left = remaining0 - (now0() - t0);
-      if (left <= 0) { timerEl.textContent = '0:00'; return submit(true); }
-      var s = Math.ceil(left / 1000), hh = Math.floor(s / 3600), mm = Math.floor((s % 3600) / 60), ss = s % 60;
-      timerEl.textContent = (hh ? hh + ':' + (mm < 10 ? '0' : '') : '') + mm + ':' + (ss < 10 ? '0' : '') + ss;
-      timerEl.classList.toggle('low', left < 60000);
-    }
-    if (d.endsAt) { tick(); ticker = setInterval(tick, 500); }
-    draw();
-  }
-
-  function reviewQuiz(attemptId) {
-    var body = h('div', null, LMS.spinner()), m = LMS.sheet({ title: 'Review', body: body, wide: true });
-    LMS.call('s.quizReview', { attemptId: attemptId }).then(function (r) {
-      LMS.clear(body);
-      body.appendChild(h('div', { class: 'card flat center mb' }, h('div', { class: 'muted small' }, r.title), h('b', { style: 'font-size:22px' }, r.score + ' / ' + r.total)));
-      r.questions.forEach(function (q, i) {
-        var card = h('div', { class: 'card' }, h('div', { class: 'q-no' }, 'Question ' + (i + 1)), h('div', { class: 'q-text', style: 'font-size:17px' }, q.q));
-        if (q.t === 'short') {
-          card.appendChild(h('div', { class: 'opt ' + (String(q.a).split('|').map(function (x) { return x.trim().toLowerCase(); }).indexOf(String(q.yours || '').trim().toLowerCase()) >= 0 ? 'right' : 'wrong') }, h('span', null, 'Your answer: ' + (q.yours || '(blank)'))));
-          card.appendChild(h('div', { class: 'small muted' }, 'Accepted: ' + String(q.a).split('|').join(' / ')));
-        } else q.o.forEach(function (text, oi) {
-          var cls = oi === q.a ? 'right' : (q.yours === oi ? 'wrong' : '');
-          card.appendChild(h('div', { class: 'opt ' + cls }, h('span', { class: 'k' }, String.fromCharCode(65 + oi)), h('span', null, text + (q.yours === oi ? '   (your answer)' : ''))));
-        });
-        if (q.yours === null) card.appendChild(h('div', { class: 'small muted' }, 'Not answered'));
-        if (q.e) card.appendChild(h('div', { class: 'explain' }, q.e));
-        body.appendChild(card);
-      });
-    }, function (e) { m.close(); LMS.fail(e); });
+  function offerResume() {
+    VVMX.setHost({ pageHead: pageHead, loadInto: loadInto, ico: ico, user: function () { return S.user; }, reload: function () { clearCache(); route(); } });
+    VVMX.checkResume().then(function (a) {
+      if (!a) return;
+      LMS.confirm('You have an exam in progress: ' + a.title + '. Continue it now?', 'Continue').then(function (ok) { if (ok) VVMX.resume(a); else location.hash = '#/quiz'; });
+    });
   }
 
   /* ---------- MORE ---------- */

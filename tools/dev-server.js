@@ -79,6 +79,22 @@ call('announcements.save', T, { item: { cls: '3', title: 'Bring crayons tomorrow
 call('assignments.save', T, { item: { cls: '10', subject: 'English', title: 'Essay: My school', body: 'Write 200 words.', due: f(new Date(Date.now() + 6 * 86400e3)), rubric: [{ c: 'Content', m: 5 }, { c: 'Grammar', m: 3 }, { c: 'Neatness', m: 2 }] } });
 const bankQs = []; for (let i = 1; i <= 8; i++) bankQs.push({ cls: '10', subject: 'Maths', chapter: i <= 4 ? 'Real Numbers' : 'Polynomials', level: i % 2 ? 'easy' : 'medium', t: 'mcq', q: 'Bank question ' + i + ': what is ' + i + ' + ' + i + '?', o: [String(i), String(2 * i), String(3 * i), String(4 * i)], a: 1 });
 call('qbank.save', T, { items: bankQs });
+// ---- v4 exam content ----
+call('quizzes.save', T, { item: { cls: '10', subject: 'Maths', title: 'Unit Test - all question types', minutes: 30, maxAttempts: 2, published: true,
+  questions: [
+    { t: 'mcq', q: 'Capital of India?', o: ['Mumbai', 'New Delhi', 'Chennai', 'Kolkata'], a: 1, m: 1, sc: 'Section A', e: 'New Delhi is the capital.', ch: 'Civics', d: 'easy' },
+    { t: 'msq', q: 'Select the prime numbers', o: ['2', '4', '5', '9'], a: [0, 2], m: 2, n: 0.5, pm: true, sc: 'Section A', ch: 'Real Numbers' },
+    { t: 'tf', q: 'The sun rises in the west.', a: 1, m: 1, sc: 'Section A' },
+    { t: 'fib', q: 'The HCF of 12 and 18 is ___ and the LCM is ___.', a: [['6'], ['36']], m: 2, sc: 'Section A', ch: 'Real Numbers' },
+    { t: 'match', q: 'Match the shape with its sides', o: ['Triangle', 'Square', 'Pentagon'], p: ['3', '4', '5'], a: [0, 1, 2], m: 3, sc: 'Section B' },
+    { t: 'order', q: 'Arrange in ascending order', o: ['1', '3', '5', '7'], a: [0, 1, 2, 3], m: 2, sc: 'Section B' },
+    { t: 'ar', s: 'Water boils at 100 C at sea level.', r: 'Pressure affects the boiling point.', a: 0, m: 1, sc: 'Section B' },
+    { t: 'num', q: 'What is 12 x 12?', a: '144', m: 1, sc: 'Section B' },
+    { t: 'short', q: 'Name the process by which plants make food', a: 'photosynthesis', m: 2, sc: 'Section B', man: true },
+    { t: 'mcq', q: 'Why did Meena write the letter?', o: ['To her friend', 'To her teacher'], a: 0, m: 1, g: 'P1', sc: 'Section B' }
+  ], cfg: { mode: 'exam', ro: true, rq: false, result: 'instant', review: 'afterSubmit', sec: { lvl: 'standard' }, groups: [{ id: 'P1', title: 'Passage', text: 'Meena wrote a long letter to her friend about the festival.' }] } } });
+call('quizzes.save', T, { item: { cls: '10', subject: 'Maths', title: 'Practice - Real Numbers (teacher)', minutes: 0, maxAttempts: 0, published: true,
+  questions: [{ t: 'mcq', q: 'sqrt(81) = ?', o: ['7', '8', '9', '10'], a: 2, m: 1, h: 'Think 9 x 9', e: '9 x 9 = 81' }, { t: 'tf', q: '0 is a natural number.', a: 1, m: 1 }], cfg: { mode: 'practice', fb: 'immediate', hints: true, result: 'instant', review: 'afterSubmit', sec: { lvl: 'low' } } } });
 const jrTok = (() => { const l = m.call({ action: 'login', username: jr[0].username, password: jr[0].password }).data; return call('changePassword', l.token, { oldPassword: jr[0].password, newPassword: 'student123' }).token; })();
 call('s.doubtAsk', stoken, { subject: 'Maths', title: 'How do I find the HCF quickly?', body: 'I always get confused with prime factorisation.' });
 const d1 = call('doubts.list', T, {})[0]; call('doubts.answer', T, { id: d1.id, answer: 'List the prime factors of both numbers and multiply the common ones.' });

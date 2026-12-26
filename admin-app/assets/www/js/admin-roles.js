@@ -68,7 +68,7 @@
     var holder = h('div', null, LMS.spinner()); box.appendChild(holder);
     LMS.call('health').then(function (d) {
       LMS.clear(holder);
-      holder.appendChild(h('div', { class: 'card' }, h('div', { class: 'kv' }, h('span', null, 'Server version'), h('b', null, d.version)), h('div', { class: 'kv' }, h('span', null, 'App version'), h('b', null, '3.0.0')), h('div', { class: 'kv' }, h('span', null, 'Server time'), h('b', null, LMS.fmtDT(d.time)))));
+      holder.appendChild(h('div', { class: 'card' }, h('div', { class: 'kv' }, h('span', null, 'Server version'), h('b', null, d.version)), h('div', { class: 'kv' }, h('span', null, 'App version'), h('b', null, '4.0.0')), h('div', { class: 'kv' }, h('span', null, 'Server time'), h('b', null, LMS.fmtDT(d.time)))));
       var card = h('div', { class: 'card mt' }, h('div', { class: 'muted small bold' }, 'Tables'));
       d.tables.forEach(function (t) { card.appendChild(h('div', { class: 'kv' }, h('span', null, t.name), h('b', null, t.rows + ' rows' + (t.cached ? '  (cached)' : '')))); });
       holder.appendChild(card);

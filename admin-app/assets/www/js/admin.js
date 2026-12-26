@@ -4,7 +4,7 @@
   var h = LMS.h, root = document.getElementById('app');
   var ADM = window.ADM = { VIEWS: {}, S: { user: null, config: null, subjects: null, tab: { people: 'students', content: 'materials', records: 'attendance', cls: '' }, sel: LMS.store.json('adm_sel') || { cls: '', section: '' } } };
   var S = ADM.S, VIEWS = ADM.VIEWS;
-  ADM.MORE = ['timetable', 'subjects', 'settings', 'log', 'account', 'analytics', 'bank', 'doubts', 'raw', 'health', 'issues', 'roles'];
+  ADM.MORE = ['timetable', 'subjects', 'settings', 'log', 'account', 'analytics', 'bank', 'doubts', 'raw', 'health', 'issues', 'roles', 'audit'];
 
   /* ---------- shared helpers ---------- */
   var ROLE_LABELS = { admin: 'Super Admin', hm: 'HM / AHM', teacher1: 'Teacher (Grade 1)', teacher2: 'Teacher (Grade 2)', developer: 'Developer', tester: 'Tester', student: 'Student' };
@@ -445,6 +445,7 @@
     var c = ADM.can;
     var items = [c('analytics') ? ['analytics', 'Insights and exports', 'chart', 'Charts, students needing attention' + (c('export') ? ', CSV downloads' : '')] : null,
       ['bank', 'Question bank', 'quiz', c('qbank') ? 'Reusable questions for quizzes' : 'Look at the questions saved for your classes'],
+      (c('monitor') || c('log') || c('reports')) ? ['audit', 'Exam history', 'clock', 'Who made, changed, started, submitted or marked exams'] : null,
       ['doubts', 'Student questions', 'clipboard', c('doubts') ? 'Doubts students asked - reply here' : 'Doubts students asked'],
       ['timetable', 'Timetable', 'clock', 'Weekly periods for each class'],
       c('subjects') ? ['subjects', 'Subjects', 'book', 'Subjects offered in each class'] : null,
@@ -459,6 +460,7 @@
       if (!r) return;
       box.appendChild(h('a', { class: 'item', href: '#/' + r[0], style: 'text-decoration:none;color:inherit' }, h('div', { class: 'ic' }, LMS.icon(r[2])), h('div', { class: 'body' }, h('div', { class: 't' }, r[1]), h('div', { class: 's' }, r[3]))));
     });
+    if (c('content') || c('qbank')) box.appendChild(h('button', { class: 'item', style: 'width:100%;text-align:left;border:0;background:var(--card, #fff)', onclick: function () { ADM.aiGenerator({}); } }, h('div', { class: 'ic' }, LMS.icon('gear')), h('div', { class: 'body' }, h('div', { class: 't' }, 'AI question generator'), h('div', { class: 's' }, 'Build a prompt, paste the AI reply, check, save'))));
     if (c('issue.add')) box.appendChild(h('button', { class: 'item', style: 'width:100%;text-align:left;border:0;background:var(--card, #fff)', onclick: function () { ADM.openIssueForm(); } }, h('div', { class: 'ic warn' }, LMS.icon('clipboard')), h('div', { class: 'body' }, h('div', { class: 't' }, 'Report a problem'), h('div', { class: 's' }, 'Something wrong or confusing? Tell the developer'))));
   };
 
@@ -502,7 +504,7 @@
     box.appendChild(h('div', { class: 'section-title' }, h('h2', null, 'Change password'))); box.appendChild(h('div', { class: 'card' }, f.el, btn));
     if (LMS.isNative) box.appendChild(h('button', { class: 'btn block mt', onclick: function () { showServerSetup(true); } }, LMS.icon('link', 18), 'Change server address'));
     box.appendChild(h('button', { class: 'btn block mt', onclick: function () { LMS.confirm('Sign out of the admin app?', 'Sign out').then(function (ok) { if (ok) logout(); }); } }, LMS.icon('logout', 18), 'Sign out'));
-    box.appendChild(h('p', { class: 'muted small center mt' }, 'LMS Admin v3.0.0'));
+    box.appendChild(h('p', { class: 'muted small center mt' }, 'LMS Admin v4.0.0'));
   };
 
   ADM.boot = boot;
